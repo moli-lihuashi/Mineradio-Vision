@@ -1,5 +1,26 @@
 # Changelog
 
+## v3.4.0 · 2026-12-03
+
+### 本地音乐：导入链路修复
+
+- 补齐 `importLocalAudioSongs` 的实现。此前全仓库只有 4 处调用、没有函数体（上游合并时漏带），选完文件必抛 `ReferenceError`：文件写进了本地曲库，但队列与播放都不发生。
+- 主窗口 CSP 的 `img-src` / `media-src` 补上 `mineradio-local:`。缺这一条时 `<audio src="mineradio-local://…">` 被静默拦截，时长恒为 0、永远不出声；本地封面同理裂图。
+- 导入入口收进歌单面板（「导入音乐」），首页不再单独放按钮；导入后直接起播，已导入的曲目重启后再点直接排队播放。顶栏上传图标保留封面替换与拖拽。
+- 守 `tests/local-import-flow-guard.test.js` + `scripts/probe-local-import-ux.js`。
+
+### 歌单：合并「本地歌单」与「Mineradio 内置歌单」
+
+- 内置歌单成为唯一存储。`BuiltInPlaylistLibrary` 新增 `importPlaylists` / `exportPayload`：导入接受数组 / `{playlists}` / 单个歌单 / 旧版 `{name, songs}` 四种形状，重名追加 `(2)` 后缀，空歌单与坏曲目跳过并如实计数。
+- 面板工具栏收成一个「＋ 歌单」，导入作为新建弹窗里的次选项「从文件导入…」；内置歌单详情补「导出」（此前只有本地歌单能备份）。
+- 旧「本地歌单」在启动时一次性迁入内置库：成功才落 flag，原数据整体搬进 backup key 后清空 —— 留着不清会在 flag 丢失后重复导入出 `(2)` / `(3)` 副本。
+- AI 歌单「存为歌单」的落点改为内置库。
+- 守 `tests/playlist-import-merge.test.js` + `scripts/probe-playlist-merge.js`（15 项真 Electron 断言）。
+
+### 探针隔离
+
+- 曲库根目录支持 `MINERADIO_LOCAL_LIBRARY_DIR`。`--user-data-dir` 改不了 appData，此前自动化测试会把测试曲写进用户真实曲库。
+
 ## v3.3.7 · 2026-11-28
 
 ### 播放：取址缓存与「必须换一枚签名」的恢复链路
