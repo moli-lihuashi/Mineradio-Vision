@@ -68,8 +68,11 @@ test('wiring exposes built-in playlists in panel, queue, shelf and collect modal
   const boot = read('public/js/modules/10-shell/01-splash-and-boot.js');
   const html = read('public/index.html');
 
-  // 主进程：实例化（用稳定 userData，不能是 setPath('cache') 之后的路径）+ 8 个 IPC
-  assert.match(main, /new BuiltInPlaylistLibrary\(\{ userDataPath: path\.join\(_REAL_APP_DATA, APP_NAME\) \}\)/);
+  // 主进程：实例化（用稳定 userData，不能是 setPath('cache') 之后的路径）
+  // 2026-12-02：根目录收口到 LOCAL_LIBRARY_ROOT，默认仍是 _REAL_APP_DATA/APP_NAME，
+  // 只有探针显式设 MINERADIO_LOCAL_LIBRARY_DIR 时才改道（否则测试会写进用户真实曲库）。
+  assert.match(main, /const LOCAL_LIBRARY_ROOT = String\(process\.env\.MINERADIO_LOCAL_LIBRARY_DIR \|\| ''\)\.trim\(\) \|\| path\.join\(_REAL_APP_DATA, APP_NAME\);/);
+  assert.match(main, /new BuiltInPlaylistLibrary\(\{ userDataPath: LOCAL_LIBRARY_ROOT \}\)/);
   for (const channel of ['list', 'page', 'create', 'rename', 'delete', 'add-track', 'remove-track', 'reorder-track']) {
     assert.match(main, new RegExp("mineradio-built-in-playlists?-" + channel.replace('-', '\\-')), 'missing IPC channel ' + channel);
   }

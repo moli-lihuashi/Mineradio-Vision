@@ -82,6 +82,95 @@ async function builtInPlaylistTracksPage(id, options) {
   return window.desktopWindow.readBuiltInPlaylist(String(id || ''), options || {});
 }
 
+// ---------------------------------------------------------------------------
+// 导入 / 导出（2026-12-02 歌单合并）
+// 内置歌单从此是唯一的用户歌单存储：备份、迁移、AI 歌单落点都走它。
+// 兼容旧版「本地歌单」导出格式（{ name, songs }），字段名保留 songs。
+// ---------------------------------------------------------------------------
+function downloadBuiltInPlaylistJson(payload, filename) {
+  var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+
+function importBuiltInPlaylistsFromPayload(payload) {
+  if (!builtInPlaylistApiAvailable() || typeof window.desktopWindow.importBuiltInPlaylists !== 'function') {
+    return Promise.resolve({ ok: false, error: 'BUILT_IN_PLAYLIST_UNAVAILABLE', imported: 0, skipped: 0 });
+  }
+  return window.desktopWindow.importBuiltInPlaylists(payload).then(function (result) {
+    if (result && result.ok === true) {
+      applyBuiltInPlaylistSnapshot(result, { animate: true, reason: 'built-in-playlist-import' });
+      return result;
+    }
+    return result || { ok: false, error: 'BUILT_IN_PLAYLIST_IMPORT_FAILED', imported: 0, skipped: 0 };
+  }).catch(function (error) {
+    console.warn('[BuiltInPlaylists] import failed', error);
+    return { ok: false, error: String((error && error.message) || error), imported: 0, skipped: 0 };
+  });
+}
+
+async function exportBuiltInPlaylistFile(id) {
+  if (!builtInPlaylistApiAvailable() || typeof window.desktopWindow.exportBuiltInPlaylist !== 'function') {
+    if (typeof showToast === 'function') showToast('当前环境无法导出内置歌单');
+    return false;
+  }
+  var result = await window.desktopWindow.exportBuiltInPlaylist(String(id || ''));
+  if (!result || result.ok !== true || !result.payload) {
+    if (typeof showToast === 'function') showToast(builtInPlaylistErrorMessage(result, '导出内置歌单失败'));
+    return false;
+  }
+  var payload = result.payload;
+  var safeName = String(payload.name || '歌单').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
+  downloadBuiltInPlaylistJson(payload, safeName + '.mineradio-playlist.json');
+  if (typeof showToast === 'function') showToast('已导出「' + payload.name + '」（' + (payload.songs || []).length + ' 首）');
+  return true;
+}
+
+var _builtInImportInput = null;
+function pickBuiltInPlaylistImportFile() {
+  if (!_builtInImportInput) {
+    _builtInImportInput = document.createElement('input');
+    _builtInImportInput.type = 'file';
+    _builtInImportInput.accept = '.json,application/json';
+    _builtInImportInput.style.display = 'none';
+    _builtInImportInput.addEventListener('change', function () {
+      var file = _builtInImportInput.files && _builtInImportInput.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        var payload = null;
+        try { payload = JSON.parse(String(reader.result || '')); } catch (_) {}
+        if (!payload) {
+          if (typeof showToast === 'function') showToast('导入失败：不是有效的 JSON 文件');
+          return;
+        }
+        importBuiltInPlaylistsFromPayload(payload).then(function (result) {
+          if (typeof showToast !== 'function') return;
+          if (!result.imported) {
+            if (result.limitReached) showToast('内置歌单已达上限，请先删除一个再导入');
+            else if (result.error === 'BUILT_IN_PLAYLIST_UNAVAILABLE') showToast('当前环境无法保存内置歌单');
+            else showToast('导入失败：文件里没有可识别的歌单');
+            return;
+          }
+          var text = '已导入 ' + result.imported + ' 个歌单';
+          if (result.importedNames && result.importedNames.length === 1) text = '已导入歌单「' + result.importedNames[0] + '」';
+          if (result.skipped) text += '，' + result.skipped + ' 个未导入';
+          if (result.limitReached) text += '（歌单数量已达上限）';
+          showToast(text + '；重名会自动加 (2) 后缀');
+        });
+      };
+      reader.readAsText(file, 'utf8');
+      _builtInImportInput.value = '';
+    });
+    document.body.appendChild(_builtInImportInput);
+  }
+  _builtInImportInput.click();
+}
+
 async function createBuiltInPlaylist(name, initialTrack) {
   name = String(name || '').trim();
   if (!name) {

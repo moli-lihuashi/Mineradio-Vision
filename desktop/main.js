@@ -3399,6 +3399,24 @@ ipcMain.handle('mineradio-built-in-playlist-reorder-track', async (event, id, fr
   }
 });
 
+ipcMain.handle('mineradio-built-in-playlist-import', async (event, payload) => {
+  if (!isTrustedMainWindowIpc(event)) return { ok: false, error: 'UNTRUSTED_SENDER' };
+  try {
+    return await builtInPlaylistLibrary.importPlaylists(payload);
+  } catch (e) {
+    return builtInPlaylistMutationError(e);
+  }
+});
+
+ipcMain.handle('mineradio-built-in-playlist-export', async (event, id) => {
+  if (!isTrustedMainWindowIpc(event)) return { ok: false, error: 'UNTRUSTED_SENDER' };
+  try {
+    return builtInPlaylistLibrary.exportPayload(id);
+  } catch (e) {
+    return builtInPlaylistMutationError(e);
+  }
+});
+
 ipcMain.handle('spotify-song-url', async (_event, songId) => {
   try {
     return await spotifyApi().handleSpotifySongUrl(songId);

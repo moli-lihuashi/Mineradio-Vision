@@ -269,8 +269,7 @@ class BuiltInPlaylistLibrary {
     });
   }
 
-  reorderTrack(id, fromIndex, toIndex) {
-    return this.mutate((next) => {
+  reorderTrack(id, fromIndex, toIndex) {    return this.mutate((next) => {
       const playlist = next.find((item) => item.id === cleanText(id, '', 64).toLowerCase());
       if (!playlist) throw Object.assign(new Error('BUILT_IN_PLAYLIST_NOT_FOUND'), { code: 'BUILT_IN_PLAYLIST_NOT_FOUND' });
       const from = Math.floor(Number(fromIndex));
@@ -282,6 +281,73 @@ class BuiltInPlaylistLibrary {
       playlist.tracks.splice(to, 0, track);
       playlist.updatedAt = Date.now();
       return { playlist: this.summary(playlist) };
+    });
+  }
+
+  // ---- 导入 / 导出：内置歌单是唯一的用户歌单存储，备份与迁移都走这里 ----
+  uniqueName(playlists, base) {
+    const taken = new Set(playlists.map((item) => item.name));
+    let name = base;
+    let suffix = 2;
+    while (taken.has(name)) name = `${base} (${suffix++})`;
+    return name.slice(0, 80);
+  }
+
+  exportPayload(id) {
+    const playlist = this.playlists.find((item) => item.id === cleanText(id, '', 64).toLowerCase());
+    if (!playlist) return { ok: false, error: 'BUILT_IN_PLAYLIST_NOT_FOUND' };
+    return {
+      ok: true,
+      payload: {
+        app: 'mineradio',
+        type: 'built-in-playlist',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        name: playlist.name,
+        // 字段名保持 songs：旧版本导出的本地歌单也是这个形状，互导不会掉曲目
+        songs: playlist.tracks.map((track) => ({ ...track })),
+      },
+    };
+  }
+
+  /* 导入接受四种形状：数组 / { playlists: [...] } / 单个歌单对象 / 旧本地格式（name + songs）。
+   * 重名不覆盖：追加 (2) 后缀；单条为空或超限就跳过并如实计数，绝不静默丢。 */
+  importPlaylists(payload) {
+    const items = Array.isArray(payload)
+      ? payload
+      : (payload && Array.isArray(payload.playlists) ? payload.playlists : [payload]);
+    const usable = items.filter((item) => item && typeof item === 'object');
+    if (!usable.length) {
+      return Promise.resolve({ ok: false, error: 'BUILT_IN_PLAYLIST_IMPORT_EMPTY', imported: 0, skipped: 0 });
+    }
+    return this.mutate((next) => {
+      const result = { imported: 0, skipped: 0, limitReached: false, importedNames: [], emptyPlaylists: 0 };
+      for (const item of usable) {
+        if (next.length >= MAX_PLAYLISTS) {
+          result.limitReached = true;
+          result.skipped += 1;
+          continue;
+        }
+        const rawTracks = Array.isArray(item.tracks) ? item.tracks : (Array.isArray(item.songs) ? item.songs : []);
+        const tracks = [];
+        const seen = new Set();
+        for (const raw of rawTracks.slice(0, MAX_TRACKS_PER_PLAYLIST)) {
+          const track = sanitizeTrack(raw);
+          if (!track || seen.has(track.builtInIdentity)) continue;
+          seen.add(track.builtInIdentity);
+          tracks.push(track);
+        }
+        if (!tracks.length) {
+          result.emptyPlaylists += 1;
+          result.skipped += 1;
+          continue;
+        }
+        const name = this.uniqueName(next, cleanText(item.name, '导入的歌单', 80));
+        next.unshift({ id: crypto.randomBytes(12).toString('hex'), name, createdAt: Date.now(), updatedAt: Date.now(), tracks });
+        result.imported += 1;
+        result.importedNames.push(name);
+      }
+      return result;
     });
   }
 }

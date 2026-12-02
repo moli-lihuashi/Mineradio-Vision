@@ -256,7 +256,7 @@ async function queueAllAiPlaylistSongs() {
   }
 }
 
-// ---- 存为本地歌单：解析为可播放曲目后落库，左侧「歌单」面板「本地歌单」分组查看 ----
+// ---- 存为歌单：解析为可播放曲目后写进 Mineradio 内置歌单（2026-12-02 合并后唯一落点） ----
 var _aiSaveBusy = false;
 async function saveAiPlaylistToLocal() {
   if (_aiSaveBusy) return;
@@ -265,7 +265,7 @@ async function saveAiPlaylistToLocal() {
     if (typeof showToast === 'function') showToast('先生成 AI 歌单，再保存');
     return;
   }
-  if (typeof createLocalPlaylist !== 'function') return;
+  if (typeof importBuiltInPlaylistsFromPayload !== 'function') return;
   var nameInput = document.getElementById('ai-playlist-save-name');
   var name = (nameInput && nameInput.value || '').trim();
   if (!name) {
@@ -283,14 +283,19 @@ async function saveAiPlaylistToLocal() {
       if (typeof showToast === 'function') showToast('没有匹配到可播放的歌曲，保存取消');
       return;
     }
-    var pl = createLocalPlaylist(name, resolved);
-    if (!pl) return;
-    if (nameInput) nameInput.value = '';
-    if (typeof renderUserPlaylistsList === 'function' && document.getElementById('pl-list')) {
-      try { renderUserPlaylistsList({ reset: true }); } catch (_) {}
+    var result = await importBuiltInPlaylistsFromPayload({ playlists: [{ name: name, songs: resolved }] });
+    if (!result || result.ok !== true || !result.imported) {
+      if (typeof showToast === 'function') {
+        showToast(typeof builtInPlaylistErrorMessage === 'function'
+          ? builtInPlaylistErrorMessage(result, '保存歌单失败')
+          : '保存歌单失败');
+      }
+      return;
     }
+    var savedName = (result.importedNames && result.importedNames[0]) || name;
+    if (nameInput) nameInput.value = '';
     if (typeof showToast === 'function') {
-      showToast('已保存本地歌单「' + pl.name + '」· ' + resolved.length + ' 首（左侧歌单面板查看）');
+      showToast('已保存歌单「' + savedName + '」· ' + resolved.length + ' 首（左侧歌单面板查看）');
     }
   } finally {
     _aiSaveBusy = false;

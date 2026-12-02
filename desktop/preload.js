@@ -161,6 +161,8 @@ contextBridge.exposeInMainWorld('desktopWindow', {
   addBuiltInPlaylistTrack: (id, track) => ipcRenderer.invoke('mineradio-built-in-playlist-add-track', String(id || ''), track || {}),
   removeBuiltInPlaylistTrack: (id, index) => ipcRenderer.invoke('mineradio-built-in-playlist-remove-track', String(id || ''), Number(index)),
   reorderBuiltInPlaylistTrack: (id, fromIndex, toIndex) => ipcRenderer.invoke('mineradio-built-in-playlist-reorder-track', String(id || ''), Number(fromIndex), Number(toIndex)),
+  importBuiltInPlaylists: (payload) => ipcRenderer.invoke('mineradio-built-in-playlist-import', payload),
+  exportBuiltInPlaylist: (id) => ipcRenderer.invoke('mineradio-built-in-playlist-export', String(id || '')),
   // 本地音乐库（用户主动导入的音频，经 mineradio-local:// 播放）
   listLocalMusicLibrary: () => ipcRenderer.invoke('mineradio-local-library-list'),
   readLocalMusicLyric: (localFileId) => ipcRenderer.invoke('mineradio-local-library-lyric', String(localFileId || '')),

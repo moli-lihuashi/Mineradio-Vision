@@ -377,6 +377,7 @@ function playlistPanelDetailHtml(pl, provider, detailWindow) {
       '<button class="fx-mini-btn ghost" type="button" data-pl-detail-delete="' + escAttr(key) + '">删除歌单</button>'
     : (provider === 'mineradio'
       ? '<button class="fx-mini-btn ghost" type="button" data-pl-detail-rename="1">重命名</button>' +
+        '<button class="fx-mini-btn ghost" type="button" data-pl-detail-export="1">导出</button>' +
         '<button class="fx-mini-btn ghost" type="button" data-pl-detail-delete="' + escAttr(key) + '">删除歌单</button>'
       : '');
   return '<div class="pl-inline-detail" data-pl-detail="' + escAttr(key) + '">' +
@@ -697,7 +698,10 @@ function growPlaylistPanelRenderLimit() {
   }
 }
 function playlistPanelGroups() {
-  var localItems = (typeof localPlaylistPanelItems === 'function') ? localPlaylistPanelItems() : [];
+  /* 本地歌单已并入内置歌单（2026-12-02）：迁移成功后该分组不再出现，
+   * 老数据仍留在 localStorage 里（迁移模块另存了 backup key），不再重复展示。 */
+  var legacyVisible = !(typeof localPlaylistsMigrated === 'function' && localPlaylistsMigrated());
+  var localItems = (legacyVisible && typeof localPlaylistPanelItems === 'function') ? localPlaylistPanelItems() : [];
   var isPlatformPlaylist = function (pl) {
     return pl.provider === 'qq' || pl.provider === 'kugou' || pl.provider === 'qishui' || pl.provider === 'spotify' || pl.provider === 'mineradio';
   };
@@ -847,9 +851,7 @@ function appendUserPlaylistsBatch(fromCount, toCount, opts) {
       return;
     }
     if (start === 0 && !$pl.querySelector('[data-pl-section="' + group.key + '"]')) {
-      chunk += '<div class="pl-section-label" data-pl-section="' + group.key + '">' + group.label + (group.key === 'local'
-        ? '<button class="fx-mini-btn ghost" type="button" data-pl-local-import="1" style="margin-left:8px">导入歌单</button>'
-        : '') + '</div>';
+      chunk += '<div class="pl-section-label" data-pl-section="' + group.key + '">' + group.label + '</div>';
     }
     chunk += batch.map(function(pl){ return playlistCardHtmlForPanel(pl, detailWindow); }).join('');
     appended += batch.length;
@@ -912,9 +914,7 @@ function renderUserPlaylistsList(opts) {
   var listHtml = groups.map(function(group){
     var items = visibleGroupItems(group.items);
     if (!items.length) return '';
-    return '<div class="pl-section-label" data-pl-section="' + group.key + '">' + group.label + (group.key === 'local'
-      ? '<button class="fx-mini-btn ghost" type="button" data-pl-local-import="1" style="margin-left:8px">导入歌单</button>'
-      : '') + '</div>' + items.map(function(pl){ return playlistCardHtmlForPanel(pl, detailWindow); }).join('');
+    return '<div class="pl-section-label" data-pl-section="' + group.key + '">' + group.label + '</div>' + items.map(function(pl){ return playlistCardHtmlForPanel(pl, detailWindow); }).join('');
   }).join('');
   /* 个人歌单没加载出来时，内置歌单通常还在 —— 所以错误提示要能叠在列表上方，
      不能只在「整页空」时才出现。 */
@@ -1031,14 +1031,9 @@ document.getElementById('pl-list').addEventListener('click', function(e){
   if (exportLocalBtn) {
     e.preventDefault();
     e.stopPropagation();
-    exportLocalPlaylistFile(String(playlistPanelDetailState.key || '').replace(/^local:/, ''));
-    return;
-  }
-  var importLocalBtn = e.target && e.target.closest ? e.target.closest('[data-pl-local-import]') : null;
-  if (importLocalBtn) {
-    e.preventDefault();
-    e.stopPropagation();
-    pickLocalPlaylistImportFile();
+    var exportKey = String(playlistPanelDetailState.key || '');
+    if (exportKey.indexOf('mineradio:') === 0) exportBuiltInPlaylistFile(exportKey.slice('mineradio:'.length));
+    else exportLocalPlaylistFile(exportKey.replace(/^local:/, ''));
     return;
   }
   var deleteLocalBtn = e.target && e.target.closest ? e.target.closest('[data-pl-detail-delete]') : null;

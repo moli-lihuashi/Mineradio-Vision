@@ -39,7 +39,7 @@ var visualGuideSteps = [
     selector: '.home-card[data-card-id="library"]',
     kicker: '04 / 我的音乐',
     title: '登录后的歌单都在「我的歌单」',
-    body: '各平台歌单、红心和播客集中在一处。没有封面的歌单会显示爱心或星标；本地音乐也能从这里的「导入歌单」进来。'
+    body: '各平台歌单、红心和播客集中在一处。没有封面的歌单会显示爱心或星标；本地音乐从首页「导入本地音乐」进来。'
   },
   {
     selector: '#bottom-bar',
@@ -77,7 +77,7 @@ var visualGuideStepsDiy = [
     selector: '#playlist-panel',
     kicker: '03 / 音乐库',
     title: '左侧是完整歌单和队列',
-    body: '靠近左侧边缘可以打开歌单/队列面板：管理队列、各平台歌单、本地音乐（「导入歌单」）和播客。'
+    body: '靠近左侧边缘可以打开歌单/队列面板：管理队列、各平台歌单、播客；本地音乐在首页「导入本地音乐」。'
   },
   {
     selector: '#fx-panel',
