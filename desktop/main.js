@@ -5091,9 +5091,13 @@ try { process.env.MINERADIO_NATIVE_TEMP_DIR = cacheSettings.nativePath; } catch 
 
 // 内置歌单库：与 cookie/登录态落在同一稳定目录（_REAL_APP_DATA/APP_NAME），
 // 不用 app.getPath('userData')——setPath('cache') 之后它已被篡改成 chromium 缓存目录。
-const builtInPlaylistLibrary = new BuiltInPlaylistLibrary({ userDataPath: path.join(_REAL_APP_DATA, APP_NAME) });
+/* 探针隔离：--user-data-dir 改不了 appData（_REAL_APP_DATA 在 setPath 之前就取定了），
+ * 所以任何自动化测试都会往真实曲库写条目（2026-12-02：探针把 sample-3s 写进了用户曲库，
+ * 用户点「导入本地音乐」时曲库非空 → 直接播了测试曲）。要隔离只能显式给根目录。 */
+const LOCAL_LIBRARY_ROOT = String(process.env.MINERADIO_LOCAL_LIBRARY_DIR || '').trim() || path.join(_REAL_APP_DATA, APP_NAME);
+const builtInPlaylistLibrary = new BuiltInPlaylistLibrary({ userDataPath: LOCAL_LIBRARY_ROOT });
 // 本地音乐库：用户主动导入的音频文件索引 + 封面/歌词，经 mineradio-local:// 协议播放
-const localMusicLibrary = new LocalMusicLibrary({ userDataPath: path.join(_REAL_APP_DATA, APP_NAME) });
+const localMusicLibrary = new LocalMusicLibrary({ userDataPath: LOCAL_LIBRARY_ROOT });
 // 导入能力票据：authorize 签发一次性 token，import 凭 token 消费（3 分钟过期，最多 8 张）
 const localMusicImportCapabilities = new Map();
 

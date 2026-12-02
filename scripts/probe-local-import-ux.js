@@ -102,6 +102,9 @@ async function main() {
 
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
+  /* 曲库根目录不吃 --user-data-dir（_REAL_APP_DATA 在 setPath 之前就取定了），
+   * 必须显式指向探针目录，否则会把测试曲写进用户真实曲库。 */
+  env.MINERADIO_LOCAL_LIBRARY_DIR = path.join(OUT_DIR, 'library');
 
   const child = spawn(EXE, [
     '--remote-debugging-port=' + PORT,
