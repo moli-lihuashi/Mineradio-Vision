@@ -189,7 +189,24 @@ async function main() {
     check('面板出现 Mineradio 内置歌单分组', !!(panel && panel.hasBuiltInSection), JSON.stringify(panel && panel.labels));
     check('本地歌单分组已隐藏', !!(panel && !panel.hasLocalSection));
     check('旧「导入歌单」按钮已不存在', !!(panel && panel.legacyImportButtons === 0));
-    check('工具栏只有新建 / 导入文件两个入口', !!(panel && panel.toolbar.indexOf('+ 新建歌单') >= 0 && panel.toolbar.indexOf('导入歌单文件') >= 0), JSON.stringify(panel && panel.toolbar));
+    const songbookButtons = (panel && panel.toolbar || []).filter(t => /歌单/.test(t));
+    check('工具栏只剩一个歌单入口（导入不再单列）', songbookButtons.length === 1 && /歌单/.test(songbookButtons[0]), JSON.stringify(panel && panel.toolbar));
+
+    // 同一个入口里能选「从文件导入」
+    const modalState = await evalJs(ws, `(async function(){
+      var btn = Array.prototype.find.call(document.querySelectorAll('#pl-pane .queue-toolbar button'), function(b){ return /歌单/.test(b.textContent||''); });
+      if (!btn) return { err: 'no-entry' };
+      btn.click();
+      await new Promise(function(r){ setTimeout(r, 350); });
+      var mask = document.getElementById('builtin-prompt-modal');
+      var imp = document.getElementById('builtin-prompt-import');
+      var shown = !!(mask && (mask.classList.contains('show') || getComputedStyle(mask).display !== 'none'));
+      var importVisible = !!(imp && !imp.hidden && imp.getClientRects().length > 0);
+      var cancel = document.getElementById('builtin-prompt-cancel');
+      if (cancel) cancel.click();
+      return { shown: shown, importVisible: importVisible, importLabel: imp ? (imp.textContent||'').trim() : '' };
+    })()`);
+    check('点歌单入口弹出新建弹窗，且带「从文件导入」次选项', !!(modalState && modalState.shown && modalState.importVisible), JSON.stringify(modalState));
 
     // 3. 导出 → 再导回
     const roundTrip = await evalJs(ws, `(async function(){

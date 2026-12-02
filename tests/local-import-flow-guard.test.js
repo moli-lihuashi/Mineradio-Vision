@@ -54,8 +54,11 @@ test('主窗 CSP 放行 mineradio-local:（img 与 media 都要）', () => {
   assert.match(directive('img-src'), /mineradio-local:/, 'img-src 缺 mineradio-local: 时本地封面裂图');
 });
 
-test('空场首页有可点的本地导入入口', () => {
-  const btn = html.match(/<button[^>]*class="home-import-btn"[^>]*>/);
-  assert.ok(btn, '首页应有 .home-import-btn，不能只靠无文字的上传图标');
-  assert.match(btn[0], /onclick="openHomeLocalImport\(\)"/, '入口必须接到 openHomeLocalImport');
-  assert.match(homeActionsJs, /function openHomeLocalImport\s*\(|openHomeLocalImport\s*=/, 'openHomeLocalImport 必须有实现（05-home-actions.js）');});
+test('导入音乐入口在歌单面板里（首页不再单独放按钮）', () => {
+  const pane = html.slice(html.indexOf('id="pl-pane"'), html.indexOf('id="lx-pane"'));
+  const btn = pane.match(/<button[^>]*onclick="openHomeLocalImport\(\)"[^>]*>([^<]*)</);
+  assert.ok(btn, '歌单面板应有「导入音乐」按钮，不能只靠无文字的上传图标');
+  assert.match(btn[1], /导入音乐/);
+  assert.equal(/home-import-btn/.test(html), false, '首页那颗按钮已挪走，别留两处入口');
+  assert.match(homeActionsJs, /function openHomeLocalImport\s*\(|openHomeLocalImport\s*=/, 'openHomeLocalImport 必须有实现（05-home-actions.js）');
+});

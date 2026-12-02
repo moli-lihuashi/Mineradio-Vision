@@ -282,7 +282,6 @@ try {
             <div class="home-kicker" id="home-weather-kicker">Mineradio</div>
             <div class="home-title home-construction-title" id="home-weather-title">今晚想听什么</div>
             <div class="home-hero-empty-note">从搜索、歌单或本地音乐开始，封面、歌词和粒子会跟着当前歌曲一起醒来。</div>
-            <button class="home-import-btn" type="button" onclick="openHomeLocalImport()" title="选择本地音频文件（mp3 / flac / wav / m4a 等）导入并播放；已导入过的曲目会直接排队">导入本地音乐</button>
             <div class="home-weather-meta" id="home-weather-meta">
               <span class="home-weather-pill">云端歌单</span>
               <span class="home-weather-pill">歌词视觉</span>
@@ -2081,8 +2080,8 @@ try {
     <div class="queue-toolbar">
       <div class="queue-chip" id="pl-source-chip">登录后显示网易云 / QQ / 酷狗歌单</div>
       <div style="display:flex;gap:6px">
-        <button class="fx-mini-btn ghost" onclick="promptCreateBuiltInPlaylist()" title="新建一个 Mineradio 歌单，可混存各平台歌曲" style="height:26px;padding:0 10px;font-size:11px">+ 新建歌单</button>
-        <button class="fx-mini-btn ghost" onclick="pickBuiltInPlaylistImportFile()" title="从导出的 JSON 文件导入歌单（旧版本导出的本地歌单也能导入）" style="height:26px;padding:0 10px;font-size:11px">导入歌单文件</button>
+        <button class="fx-mini-btn ghost" onclick="promptCreateBuiltInPlaylist()" title="新建一个 Mineradio 歌单（可混存各平台歌曲）；要恢复备份，在弹窗里选「从文件导入」" style="height:26px;padding:0 10px;font-size:11px">＋ 歌单</button>
+        <button class="fx-mini-btn ghost" onclick="openHomeLocalImport()" title="导入本地音频文件（mp3 / flac / wav / m4a 等）；曲库里已有歌时直接排队播放" style="height:26px;padding:0 10px;font-size:11px">导入音乐</button>
         <button class="fx-mini-btn ghost" onclick="refreshUserPlaylists(true)" style="height:26px;padding:0 10px;font-size:11px">刷新</button>
       </div>
     </div>
@@ -2605,6 +2604,7 @@ try {
     <div id="builtin-prompt-message" class="builtin-prompt-message"></div>
     <input id="builtin-prompt-input" type="text" autocomplete="off" maxlength="40" placeholder="输入内置歌单名称">
     <div class="btn-row">
+      <button id="builtin-prompt-import" class="modal-btn" type="button" hidden>从文件导入…</button>
       <button id="builtin-prompt-cancel" class="modal-btn" type="button">取消</button>
       <button id="builtin-prompt-ok" class="modal-btn primary" type="button">确定</button>
     </div>

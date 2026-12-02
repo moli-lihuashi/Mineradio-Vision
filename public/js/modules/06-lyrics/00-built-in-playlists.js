@@ -213,6 +213,7 @@ function openBuiltInPromptModal(options) {
   var inputEl = document.getElementById('builtin-prompt-input');
   var okBtn = document.getElementById('builtin-prompt-ok');
   var cancelBtn = document.getElementById('builtin-prompt-cancel');
+  var importBtn = document.getElementById('builtin-prompt-import');
   if (!mask || !titleEl || !inputEl || !okBtn || !cancelBtn) return Promise.resolve(null);
   // 重入保护：上一个还没关就按取消收掉，避免两个模态状态串台
   if (builtinPromptState) {
@@ -229,6 +230,10 @@ function openBuiltInPromptModal(options) {
       messageEl.hidden = !messageEl.textContent;
     }
     okBtn.textContent = String(options.okText || '确定');
+    /* 「导入歌单」不再单独占一个工具栏按钮：作为同一入口里的次选项出现，
+     * 面板上只有一个「＋ 歌单」，点开再决定是新建还是从备份文件恢复。 */
+    var showImport = !!options.importAction && !!importBtn;
+    if (importBtn) importBtn.hidden = !showImport;
     inputEl.hidden = !withInput;
     if (withInput) {
       inputEl.value = String(options.value || '');
@@ -237,6 +242,7 @@ function openBuiltInPromptModal(options) {
     function cleanup() {
       okBtn.removeEventListener('click', onOk);
       cancelBtn.removeEventListener('click', onCancel);
+      if (importBtn) importBtn.removeEventListener('click', onImport);
       mask.removeEventListener('click', onBackdrop);
       document.removeEventListener('keydown', onKeydown, true);
     }
@@ -259,6 +265,10 @@ function openBuiltInPromptModal(options) {
       settle(name);
     }
     function onCancel() { settle(null); }
+    function onImport() {
+      settle(null);
+      if (typeof pickBuiltInPlaylistImportFile === 'function') pickBuiltInPlaylistImportFile();
+    }
     function onBackdrop(event) { if (event.target === mask) settle(null); }
     function onKeydown(event) {
       if (event.key === 'Escape') { event.preventDefault(); settle(null); }
@@ -266,6 +276,7 @@ function openBuiltInPromptModal(options) {
     }
     okBtn.addEventListener('click', onOk);
     cancelBtn.addEventListener('click', onCancel);
+    if (importBtn && showImport) importBtn.addEventListener('click', onImport);
     mask.addEventListener('click', onBackdrop);
     document.addEventListener('keydown', onKeydown, true);
     if (typeof openGsapModal === 'function') openGsapModal(mask);
@@ -281,7 +292,8 @@ function promptCreateBuiltInPlaylist() {
   openBuiltInPromptModal({
     title: '新建 Mineradio 内置歌单',
     placeholder: '我的歌单',
-    okText: '创建'
+    okText: '创建',
+    importAction: true
   }).then(function (name) {
     if (name == null) return;
     createBuiltInPlaylist(name).catch(function (error) {

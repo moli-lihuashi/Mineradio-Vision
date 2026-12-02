@@ -231,7 +231,8 @@ async function main() {
           loginModalShown: (function(){ var m=document.getElementById('login-modal'); return !!(m && m.classList.contains('show')); })()
         },
         tileRowExists: !!document.getElementById('home-tile-row'),
-        importBtn: info('#empty-home .home-import-btn'),
+        homeImportBtnGone: !document.querySelector('.home-import-btn'),
+        importBtn: info('#pl-pane .queue-toolbar button[onclick="openHomeLocalImport()"]'),
         windowSize: { w: innerWidth, h: innerHeight }
       };
     })()`);
@@ -240,7 +241,8 @@ async function main() {
     check('#upload-actions 在首屏可见', !!(first.uploadActions && first.uploadActions.exists && first.uploadActions.inViewport && first.uploadActions.display !== 'none'),
       JSON.stringify(first.uploadActions));
     check('#upload-btn 只有图标没有文字标签', !!(first.uploadBtn && first.uploadBtn.exists && first.uploadBtn.text === ''), 'title=' + (first.uploadBtn && first.uploadBtn.title));
-    check('空场首页有可见的「导入本地音乐」按钮', !!(first.importBtn && first.importBtn.exists && first.importBtn.inViewport), JSON.stringify(first.importBtn));
+    check('歌单面板里有「导入音乐」按钮（首页不再放）', !!(first.importBtn && first.importBtn.exists && /导入音乐/.test(first.importBtn.text)), JSON.stringify(first.importBtn));
+    check('首页不再有独立导入按钮', first.homeImportBtnGone === true, 'home-import-btn 已移除=' + first.homeImportBtnGone);
     /* 旧版发现区卡片行（#home-tile-row）在现版首页 DOM 里已不存在，其「导入本地音乐」fallback 是死代码；
      * 入口改由上面的按钮承担，这里只记录现状，不作为判据。 */
     console.log('  发现区卡片行 #home-tile-row 存在：' + first.tileRowExists + '（旧 fallback 链，现版首页未渲染）');

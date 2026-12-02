@@ -108,8 +108,12 @@ test('界面只剩一个导入入口，本地歌单分组迁移后隐藏', () =>
   const builtInRenderer = read('public/js/modules/06-lyrics/00-built-in-playlists.js');
   const aiSave = read('public/js/modules/05-playback/03d-home-ai-playlist.js');
 
-  // 唯一导入入口：工具栏按钮 → 内置歌单导入
-  assert.match(html, /onclick="pickBuiltInPlaylistImportFile\(\)"/);
+  // 唯一入口：面板工具栏只有一个「＋ 歌单」，导入是同一个弹窗里的次选项
+  assert.match(html, /onclick="promptCreateBuiltInPlaylist\(\)"/);
+  assert.equal(/导入歌单文件/.test(html), false, '导入不该再占独立工具栏按钮');
+  assert.match(html, /id="builtin-prompt-import"/);
+  assert.match(builtInRenderer, /options\.importAction/);
+  assert.match(builtInRenderer, /pickBuiltInPlaylistImportFile\(\)/, '弹窗里的导入项必须真的接到导入流程');
   assert.equal(/data-pl-local-import/.test(panel), false, '旧的「导入歌单」入口必须移除，否则又是两套');
   // 内置歌单详情可以导出（原来只有本地歌单能备份）
   assert.match(panel, /data-pl-detail-export/);
