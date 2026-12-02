@@ -12,8 +12,10 @@
      img/media-src 必须含 http: —— 酷狗封面直链就是 http://imge.kugou.com（汽水是 https），只放 https: 会全量裂图
      （2026-10-17 回归教训，实证探针：缺 http: 时 http 封面被拦、加上后 0 违规）。本窗口 Origin 自身是 http://127.0.0.1，无混合内容问题。
      改这条策略前必须同步验证：手势（vendor/mediapipe）、AI 封面深度（vendor/transformers + HF 权重）、
-     Google Fonts、酷狗 http 封面直链、Wallpaper Engine 媒体（mineradio-wallpaper: scheme）。 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https: http: mineradio-wallpaper:; media-src 'self' data: blob: https: http: mineradio-wallpaper:; connect-src 'self' https://huggingface.co https://*.huggingface.co https://fonts.googleapis.com https://fonts.gstatic.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src https: http:">
+     Google Fonts、酷狗 http 封面直链、Wallpaper Engine 媒体（mineradio-wallpaper: scheme）、
+     本地曲库媒体（mineradio-local: —— 缺它时 <audio> 与本地封面被 CSP 静默拦死：
+     导入成功、曲库有条目，但 duration 恒为 null、永远不出声，2026-12-02 issue #2 实测）。 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https: http: mineradio-wallpaper: mineradio-local:; media-src 'self' data: blob: https: http: mineradio-wallpaper: mineradio-local:; connect-src 'self' https://huggingface.co https://*.huggingface.co https://fonts.googleapis.com https://fonts.gstatic.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src https: http:">
 <!-- frame-src https: http: → Folia 背景「嵌入（url）」需要 iframe 加载用户提供的 http(s) 网页；
      项目自身不嵌任何 frame，原有功能不受影响；iframe 侧另有 sandbox="allow-scripts" 锁内嵌页。 -->
 <title>Mineradio</title>
@@ -280,6 +282,7 @@ try {
             <div class="home-kicker" id="home-weather-kicker">Mineradio</div>
             <div class="home-title home-construction-title" id="home-weather-title">今晚想听什么</div>
             <div class="home-hero-empty-note">从搜索、歌单或本地音乐开始，封面、歌词和粒子会跟着当前歌曲一起醒来。</div>
+            <button class="home-import-btn" type="button" onclick="openHomeLocalImport()" title="选择本地音频文件（mp3 / flac / wav / m4a 等）导入并播放；已导入过的曲目会直接排队">导入本地音乐</button>
             <div class="home-weather-meta" id="home-weather-meta">
               <span class="home-weather-pill">云端歌单</span>
               <span class="home-weather-pill">歌词视觉</span>

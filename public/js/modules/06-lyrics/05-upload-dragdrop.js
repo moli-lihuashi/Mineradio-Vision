@@ -162,6 +162,33 @@ async function restorePersistedLocalLibrary() {
   }).catch(function (e) { console.warn('[LocalLibraryRestore]', e); });
   return true;
 }
+// ---- 本地曲目入队起播（导入链路的落点）----
+/* 上游把这段放在 05-upload-dragdrop.js，移植时只带过来 4 处调用、没带函数体：
+ * 结果任何本地导入都以 ReferenceError 收场——文件进了持久化曲库，却不排队、不出声。
+ * 这里按仓库既有写法装配队列（与 playHomeRecent / playSceneSong 同一套），播放统一走 playQueueAt。 */
+async function importLocalAudioSongs(songs, opts) {
+  opts = opts || {};
+  var list = (Array.isArray(songs) ? songs : []).filter(Boolean);
+  if (!list.length) {
+    showToast('没有可播放的本地曲目');
+    return false;
+  }
+  activeRadioContext = null;
+  playQueue = list.map(function (song) { return cloneSong(song); });
+  currentIdx = 0;
+  if (typeof prepareLeaveHomeForPlayback === 'function') prepareLeaveHomeForPlayback();
+  if (typeof safeRenderQueuePanel === 'function') safeRenderQueuePanel('local-import');
+  if (typeof safeShelfRebuild === 'function') safeShelfRebuild('local-import', true);
+  if (typeof forcePlaybackControlsInteractive === 'function') forcePlaybackControlsInteractive();
+  await playQueueAt(0);
+  if (opts.coverFile) {
+    try { loadCoverFromFile(opts.coverFile, null); } catch (e) { console.warn('[LocalImport] cover failed', e); }
+  }
+  showToast(opts.mode === 'persistent-library'
+    ? '已导入 ' + list.length + ' 首本地曲目，重启后仍在'
+    : '已加入队列 ' + list.length + ' 首（仅本次有效）');
+  return true;
+}
 // 首页「导入本地音乐」：曲库非空直接排队播放，否则才开文件选择器
 function loadPersistedLocalLibraryIntoQueue() {
   if (!Array.isArray(persistentLocalLibraryTracks) || !persistentLocalLibraryTracks.length) return false;
