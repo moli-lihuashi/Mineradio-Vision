@@ -376,6 +376,11 @@ function openLoginModal() {}
 function doLogout() {}
 function logoutLoginProvider() { return Promise.resolve({ ok: true }); }
 function closeUpdatePanel() {}
+// 应用内更新已移除：入口保留，点了只说明当前状态，不发起任何网络请求。
+function openUpdatePanel() {
+  showToast('由于不可抗力因素，本项目已无限期暂停更新，当前版本就是最后一个版本');
+}
+function checkForUpdates() { openUpdatePanel(); }
 function bindModalBackdropClose() {
   [
     ['track-detail-modal', closeTrackDetailModal],
