@@ -2,7 +2,7 @@ const path = require('path');
 
 const DEFAULT_WALLPAPER_STATE = Object.freeze({
   enabled: false,
-  title: 'Mineradio',
+  title: 'Mineradio Local',
   artist: '',
   cover: '',
   playing: false,
