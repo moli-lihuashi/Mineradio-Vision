@@ -1,0 +1,114 @@
+{
+  "name": "mineradio-local",
+  "productName": "Mineradio Local",
+  "version": "4.0.0",
+  "description": "本地音乐播放器：歌词舞台、粒子视觉、桌面歌词与液态玻璃。仅播放本机导入的音乐。",
+  "author": "Mineradio",
+  "main": "desktop/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win nsis",
+    "build:win:dir": "electron-builder --win dir",
+    "organize:dist": "node build/organize-dist.js"
+  },
+  "build": {
+    "appId": "com.mineradio.local",
+    "productName": "Mineradio Local",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "electronDist": "node_modules/electron/dist",
+    "afterPack": "build/after-pack.js",
+    "afterAllArtifactBuild": "build/organize-dist.js",
+    "toolsets": {
+      "winCodeSign": "1.1.0"
+    },
+    "files": [
+      "desktop/**/*",
+      "public/**/*",
+      "build/**/*",
+      "cuefield/**/*",
+      "cuefield-next/**/*",
+      "server/**/*",
+      "server.js",
+      "dj-analyzer.js",
+      "native/mineradio-bpm/index.js",
+      "native/mineradio-bpm/package.json",
+      "native/mineradio-bpm/binding.gyp",
+      "native/mineradio-bpm/build/Release/*.node",
+      "native/mineradio-bpm/node_modules/**/*",
+      "!native/mineradio-bpm/node_modules/**/{test,tests,example,examples,docs,doc,.github,.cache}/**",
+      "!native/mineradio-bpm/node_modules/**/*.md",
+      "package.json",
+      "!public/index.*.html",
+      "public/index.html",
+      "!public/_*.html",
+      "node_modules/**/*",
+      "!node_modules/{electron,electron-builder,electron-rebuild,app-builder-lib,app-builder-bin,rcedit}/**/*",
+      "!node_modules/**/{test,tests,__tests__,example,examples,doc,docs}/**/*",
+      "!node_modules/**/*.md",
+      "!node_modules/**/{.github,.git,.npm,.cache}/**/*",
+      "!public/wallpaper.html",
+      "!desktop/wallpaper-preload.js"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "native/**/*",
+      "**/*.node",
+      "public/folia-panel-mods/**/*"
+    ],
+    "win": {
+      "executableName": "Mineradio Local",
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Mineradio Local",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerSidebar": "build/installerSidebar.bmp",
+      "uninstallerSidebar": "build/installerSidebar.bmp",
+      "installerHeader": "build/installerHeader.bmp",
+      "include": "build/installer.nsh",
+      "artifactName": "Mineradio-Local-${version}-Setup.${ext}"
+    }
+  },
+  "mineradio": {
+    "localOnly": true,
+    "update": {
+      "provider": "none",
+      "configured": false,
+      "disabled": true,
+      "paused": true
+    },
+    "notice": "由于不可抗力因素，本项目已无限期暂停更新。仅保留本地音乐与视觉功能，供学习与个人使用。"
+  },
+  "dependencies": {
+    "music-metadata": "11.14.0"
+  },
+  "devDependencies": {
+    "electron": "^44.9.0",
+    "electron-builder": "^26.15.3",
+    "rcedit": "^5.0.2"
+  },
+  "overrides": {
+    "axios": "1.20.0",
+    "body-parser": "1.20.6",
+    "music-metadata": "11.14.0"
+  }
+}

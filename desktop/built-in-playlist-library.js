@@ -1,0 +1,346 @@
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+const BUILT_IN_PLAYLIST_VERSION = 1;
+const BUILT_IN_PLAYLIST_FILE = 'built-in-playlists.json';
+const MAX_PLAYLISTS = 100;
+const MAX_TRACKS_PER_PLAYLIST = 5000;
+const MAX_INDEX_BYTES = 32 * 1024 * 1024;
+const MAX_TRACK_BYTES = 48 * 1024;
+const ALLOWED_PROVIDERS = new Set(['local']);
+
+const TRACK_FIELDS = [
+  'provider', 'source', 'type', 'id',
+  'name', 'title', 'artist', 'album', 'cover', 'duration', 'durationMs',
+  'localKey', 'localFileId', 'localUrl', 'localPath', 'localMissing', 'hasLyric', 'lyricSource',
+];
+
+function cleanText(value, fallback = '', maxLength = 1000) {
+  const text = String(value == null ? '' : value).replace(/\0/g, '').trim();
+  return (text || String(fallback || '')).slice(0, maxLength);
+}
+
+function normalizeProvider(song) {
+  const source = cleanText(song && (song.provider || song.source || song.type), '', 32).toLowerCase();
+  if (source === 'local' || song && (song.localFileId || song.localKey || song.localUrl)) return 'local';
+  return 'unsupported';
+}
+
+function cleanValue(value, depth = 0) {
+  if (value == null || typeof value === 'boolean') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value === 'string') return cleanText(value, '', 4096);
+  if (depth >= 2) return undefined;
+  if (Array.isArray(value)) {
+    return value.slice(0, 20).map((entry) => cleanValue(entry, depth + 1)).filter((entry) => entry !== undefined);
+  }
+  if (typeof value === 'object') {
+    const output = {};
+    Object.keys(value).slice(0, 24).forEach((key) => {
+      if (key === '__proto__' || key === 'prototype' || key === 'constructor') return;
+      const cleaned = cleanValue(value[key], depth + 1);
+      if (cleaned !== undefined) output[key] = cleaned;
+    });
+    return output;
+  }
+  return undefined;
+}
+
+function trackIdentity(track) {
+  const provider = normalizeProvider(track || {});
+  if (provider !== 'local') return '';
+  let value = track.localFileId || track.localKey || String(track.id || '').replace(/^local:/, '');
+  value = cleanText(value, '', 512);
+  return value ? `local:${value}` : '';
+}
+
+function sanitizeTrack(source) {
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return null;
+  const provider = normalizeProvider(source);
+  if (!ALLOWED_PROVIDERS.has(provider)) return null;
+  const track = {};
+  TRACK_FIELDS.forEach((key) => {
+    if (source[key] == null || source[key] === '') return;
+    const cleaned = cleanValue(source[key]);
+    if (cleaned !== undefined && cleaned !== '') track[key] = cleaned;
+  });
+  track.provider = provider;
+  track.source = provider;
+  if (!track.type) track.type = 'local';
+  track.name = cleanText(track.name || track.title, '未知歌曲', 1000);
+  track.title = cleanText(track.title || track.name, track.name, 1000);
+  track.artist = cleanText(track.artist, '本地文件', 1000);
+  const identity = trackIdentity(track);
+  if (!identity) return null;
+  track.builtInIdentity = identity;
+  const serialized = JSON.stringify(track);
+  if (Buffer.byteLength(serialized, 'utf8') > MAX_TRACK_BYTES) return null;
+  return track;
+}
+
+function sanitizePlaylist(source) {
+  if (!source || typeof source !== 'object') return null;
+  const id = cleanText(source.id, '', 64).toLowerCase();
+  if (!/^[a-f0-9]{24}$/.test(id)) return null;
+  const tracks = [];
+  const seen = new Set();
+  for (const item of Array.isArray(source.tracks) ? source.tracks.slice(0, MAX_TRACKS_PER_PLAYLIST) : []) {
+    const track = sanitizeTrack(item);
+    if (!track || seen.has(track.builtInIdentity)) continue;
+    seen.add(track.builtInIdentity);
+    tracks.push(track);
+  }
+  return {
+    id,
+    name: cleanText(source.name, '未命名歌单', 80),
+    createdAt: Math.max(0, Number(source.createdAt) || Date.now()),
+    updatedAt: Math.max(0, Number(source.updatedAt) || Date.now()),
+    tracks,
+  };
+}
+
+class BuiltInPlaylistLibrary {
+  constructor(options = {}) {
+    this.userDataPath = path.resolve(String(options.userDataPath || process.cwd()));
+    this.indexPath = path.join(this.userDataPath, BUILT_IN_PLAYLIST_FILE);
+    this.playlists = [];
+    this.mutation = Promise.resolve();
+    this.loadIndex();
+  }
+
+  loadIndex() {
+    try {
+      const stat = fs.statSync(this.indexPath);
+      if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_INDEX_BYTES) return;
+      const parsed = JSON.parse(fs.readFileSync(this.indexPath, 'utf8'));
+      if (!parsed || parsed.version !== BUILT_IN_PLAYLIST_VERSION || !Array.isArray(parsed.playlists)) return;
+      const seen = new Set();
+      this.playlists = parsed.playlists.slice(0, MAX_PLAYLISTS).map(sanitizePlaylist).filter((playlist) => {
+        if (!playlist || seen.has(playlist.id)) return false;
+        seen.add(playlist.id);
+        return true;
+      });
+    } catch (_) {}
+  }
+
+  summary(playlist) {
+    const first = playlist.tracks[0] || {};
+    return {
+      id: playlist.id,
+      provider: 'mineradio',
+      source: 'mineradio',
+      builtin: true,
+      name: playlist.name,
+      creator: 'Mineradio',
+      trackCount: playlist.tracks.length,
+      cover: cleanText(first.cover, '', 4096),
+      createdAt: playlist.createdAt,
+      updatedAt: playlist.updatedAt,
+      shelfPane: 'mine',
+      subscribed: false,
+    };
+  }
+
+  listSync() {
+    return {
+      ok: true,
+      version: BUILT_IN_PLAYLIST_VERSION,
+      count: this.playlists.length,
+      playlists: this.playlists.map((playlist) => this.summary(playlist)),
+    };
+  }
+
+  page(id, options = {}) {
+    const playlist = this.playlists.find((item) => item.id === cleanText(id, '', 64).toLowerCase());
+    if (!playlist) return { ok: false, error: 'BUILT_IN_PLAYLIST_NOT_FOUND', playlist: null, tracks: [], total: 0, nextOffset: 0, hasMore: false };
+    const offset = Math.max(0, Math.floor(Number(options.offset) || 0));
+    const limit = Math.max(1, Math.min(500, Math.floor(Number(options.limit) || 96)));
+    const tracks = playlist.tracks.slice(offset, offset + limit).map((track) => ({ ...track }));
+    const nextOffset = offset + tracks.length;
+    return {
+      ok: true,
+      playlist: this.summary(playlist),
+      tracks,
+      total: playlist.tracks.length,
+      nextOffset,
+      hasMore: nextOffset < playlist.tracks.length,
+    };
+  }
+
+  async persist(playlists) {
+    await fs.promises.mkdir(path.dirname(this.indexPath), { recursive: true });
+    const payload = { version: BUILT_IN_PLAYLIST_VERSION, updatedAt: Date.now(), playlists };
+    const text = JSON.stringify(payload);
+    if (Buffer.byteLength(text, 'utf8') > MAX_INDEX_BYTES) {
+      const error = new Error('BUILT_IN_PLAYLIST_INDEX_TOO_LARGE');
+      error.code = 'BUILT_IN_PLAYLIST_INDEX_TOO_LARGE';
+      throw error;
+    }
+    const temporary = `${this.indexPath}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      await fs.promises.writeFile(temporary, text, 'utf8');
+      await fs.promises.rename(temporary, this.indexPath);
+    } catch (error) {
+      try { fs.unlinkSync(temporary); } catch (_) {}
+      throw error;
+    }
+  }
+
+  mutate(worker) {
+    const operation = async () => {
+      const next = this.playlists.map((playlist) => ({ ...playlist, tracks: playlist.tracks.slice() }));
+      const result = await worker(next);
+      await this.persist(next);
+      this.playlists = next;
+      return { ...this.listSync(), ...(result || {}) };
+    };
+    const pending = this.mutation.then(operation, operation);
+    this.mutation = pending.catch(() => {});
+    return pending;
+  }
+
+  create(name) {
+    return this.mutate((next) => {
+      if (next.length >= MAX_PLAYLISTS) throw Object.assign(new Error('BUILT_IN_PLAYLIST_LIMIT_REACHED'), { code: 'BUILT_IN_PLAYLIST_LIMIT_REACHED' });
+      const playlist = { id: crypto.randomBytes(12).toString('hex'), name: cleanText(name, '我的歌单', 80), createdAt: Date.now(), updatedAt: Date.now(), tracks: [] };
+      next.unshift(playlist);
+      return { playlist: this.summary(playlist) };
+    });
+  }
+
+  rename(id, name) {
+    return this.mutate((next) => {
+      const playlist = next.find((item) => item.id === cleanText(id, '', 64).toLowerCase());
+      if (!playlist) throw Object.assign(new Error('BUILT_IN_PLAYLIST_NOT_FOUND'), { code: 'BUILT_IN_PLAYLIST_NOT_FOUND' });
+      playlist.name = cleanText(name, playlist.name, 80);
+      playlist.updatedAt = Date.now();
+      return { playlist: this.summary(playlist) };
+    });
+  }
+
+  delete(id) {
+    return this.mutate((next) => {
+      const index = next.findIndex((item) => item.id === cleanText(id, '', 64).toLowerCase());
+      if (index < 0) throw Object.assign(new Error('BUILT_IN_PLAYLIST_NOT_FOUND'), { code: 'BUILT_IN_PLAYLIST_NOT_FOUND' });
+      const removed = next.splice(index, 1)[0];
+      return { removedId: removed.id };
+    });
+  }
+
+  addTrack(id, source) {
+    const track = sanitizeTrack(source);
+    if (!track) return Promise.reject(Object.assign(new Error('BUILT_IN_PLAYLIST_TRACK_INVALID'), { code: 'BUILT_IN_PLAYLIST_TRACK_INVALID' }));
+    return this.mutate((next) => {
+      const playlist = next.find((item) => item.id === cleanText(id, '', 64).toLowerCase());
+      if (!playlist) throw Object.assign(new Error('BUILT_IN_PLAYLIST_NOT_FOUND'), { code: 'BUILT_IN_PLAYLIST_NOT_FOUND' });
+      if (playlist.tracks.some((item) => item.builtInIdentity === track.builtInIdentity)) return { playlist: this.summary(playlist), duplicate: true };
+      if (playlist.tracks.length >= MAX_TRACKS_PER_PLAYLIST) throw Object.assign(new Error('BUILT_IN_PLAYLIST_TRACK_LIMIT_REACHED'), { code: 'BUILT_IN_PLAYLIST_TRACK_LIMIT_REACHED' });
+      playlist.tracks.push(track);
+      playlist.updatedAt = Date.now();
+      return { playlist: this.summary(playlist), added: true };
+    });
+  }
+
+  removeTrack(id, index) {
+    return this.mutate((next) => {
+      const playlist = next.find((item) => item.id === cleanText(id, '', 64).toLowerCase());
+      if (!playlist) throw Object.assign(new Error('BUILT_IN_PLAYLIST_NOT_FOUND'), { code: 'BUILT_IN_PLAYLIST_NOT_FOUND' });
+      const target = Math.floor(Number(index));
+      if (!Number.isFinite(target) || target < 0 || target >= playlist.tracks.length) throw Object.assign(new Error('BUILT_IN_PLAYLIST_TRACK_NOT_FOUND'), { code: 'BUILT_IN_PLAYLIST_TRACK_NOT_FOUND' });
+      playlist.tracks.splice(target, 1);
+      playlist.updatedAt = Date.now();
+      return { playlist: this.summary(playlist), removedIndex: target };
+    });
+  }
+
+  reorderTrack(id, fromIndex, toIndex) {    return this.mutate((next) => {
+      const playlist = next.find((item) => item.id === cleanText(id, '', 64).toLowerCase());
+      if (!playlist) throw Object.assign(new Error('BUILT_IN_PLAYLIST_NOT_FOUND'), { code: 'BUILT_IN_PLAYLIST_NOT_FOUND' });
+      const from = Math.floor(Number(fromIndex));
+      const to = Math.floor(Number(toIndex));
+      if (![from, to].every(Number.isFinite) || from < 0 || from >= playlist.tracks.length || to < 0 || to >= playlist.tracks.length) {
+        throw Object.assign(new Error('BUILT_IN_PLAYLIST_TRACK_NOT_FOUND'), { code: 'BUILT_IN_PLAYLIST_TRACK_NOT_FOUND' });
+      }
+      const track = playlist.tracks.splice(from, 1)[0];
+      playlist.tracks.splice(to, 0, track);
+      playlist.updatedAt = Date.now();
+      return { playlist: this.summary(playlist) };
+    });
+  }
+
+  // ---- 导入 / 导出：内置歌单是唯一的用户歌单存储，备份与迁移都走这里 ----
+  uniqueName(playlists, base) {
+    const taken = new Set(playlists.map((item) => item.name));
+    let name = base;
+    let suffix = 2;
+    while (taken.has(name)) name = `${base} (${suffix++})`;
+    return name.slice(0, 80);
+  }
+
+  exportPayload(id) {
+    const playlist = this.playlists.find((item) => item.id === cleanText(id, '', 64).toLowerCase());
+    if (!playlist) return { ok: false, error: 'BUILT_IN_PLAYLIST_NOT_FOUND' };
+    return {
+      ok: true,
+      payload: {
+        app: 'mineradio',
+        type: 'built-in-playlist',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        name: playlist.name,
+        // 字段名保持 songs：旧版本导出的本地歌单也是这个形状，互导不会掉曲目
+        songs: playlist.tracks.map((track) => ({ ...track })),
+      },
+    };
+  }
+
+  /* 导入接受四种形状：数组 / { playlists: [...] } / 单个歌单对象 / 旧本地格式（name + songs）。
+   * 重名不覆盖：追加 (2) 后缀；单条为空或超限就跳过并如实计数，绝不静默丢。 */
+  importPlaylists(payload) {
+    const items = Array.isArray(payload)
+      ? payload
+      : (payload && Array.isArray(payload.playlists) ? payload.playlists : [payload]);
+    const usable = items.filter((item) => item && typeof item === 'object');
+    if (!usable.length) {
+      return Promise.resolve({ ok: false, error: 'BUILT_IN_PLAYLIST_IMPORT_EMPTY', imported: 0, skipped: 0 });
+    }
+    return this.mutate((next) => {
+      const result = { imported: 0, skipped: 0, limitReached: false, importedNames: [], emptyPlaylists: 0 };
+      for (const item of usable) {
+        if (next.length >= MAX_PLAYLISTS) {
+          result.limitReached = true;
+          result.skipped += 1;
+          continue;
+        }
+        const rawTracks = Array.isArray(item.tracks) ? item.tracks : (Array.isArray(item.songs) ? item.songs : []);
+        const tracks = [];
+        const seen = new Set();
+        for (const raw of rawTracks.slice(0, MAX_TRACKS_PER_PLAYLIST)) {
+          const track = sanitizeTrack(raw);
+          if (!track || seen.has(track.builtInIdentity)) continue;
+          seen.add(track.builtInIdentity);
+          tracks.push(track);
+        }
+        if (!tracks.length) {
+          result.emptyPlaylists += 1;
+          result.skipped += 1;
+          continue;
+        }
+        const name = this.uniqueName(next, cleanText(item.name, '导入的歌单', 80));
+        next.unshift({ id: crypto.randomBytes(12).toString('hex'), name, createdAt: Date.now(), updatedAt: Date.now(), tracks });
+        result.imported += 1;
+        result.importedNames.push(name);
+      }
+      return result;
+    });
+  }
+}
+
+module.exports = {
+  BUILT_IN_PLAYLIST_FILE,
+  BUILT_IN_PLAYLIST_VERSION,
+  BuiltInPlaylistLibrary,
+  sanitizeTrack,
+  trackIdentity,
+};

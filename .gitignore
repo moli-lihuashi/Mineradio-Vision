@@ -1,0 +1,74 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dist-*/
+out/
+release/
+releases/
+win-unpacked/
+*.exe
+*.msi
+*.blockmap
+*.zip
+*.7z
+*.asar
+
+# native addon 构建产物（node-gyp 生成，含本机绝对路径，不入库）
+native/**/build/
+
+# User data and private state
+.cookie
+updates/
+backups/
+*.log
+*.tmp
+*.cache
+.env
+.env.*
+
+# Root-level debug/scratch scripts and screenshots (never commit)
+/_*.js
+/_*.bat
+/_*.png
+/_*.txt
+/_*.jsonl
+/_*.json
+/_*/
+/_debug-archive/
+
+# Local development noise
+.DS_Store
+Thumbs.db
+desktop.ini
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Historical local experiment files
+public/index.*.html
+!public/index.html
+
+# Screenshots and transient verification artifacts
+.playwright-cli/
+output/
+tmp/
+*.png.tmp
+verification/
+screenshots/
+
+# 本地版式对照页（public/_*.html）：改设置页 / 面板 CSS 时临时渲染出来比对用的，
+# 不被任何代码引用，但因为在 public/ 下会被打进 asar（9 个约 570KB）。
+# 已入库的两个历史文件不受影响（gitignore 对已跟踪文件无效）。
+public/_*.html
+
+# Local agent workspace (CDP probes / session memory / test userdata) — 不随仓库发布
+.workbuddy/
+.smoke/
+.smoke-appdata/
+.smoke-userdata/
+/2
+
+# Generated at build time (scripts/write-build-provenance.js) — not committed
+build/build-provenance.json

@@ -1,0 +1,1755 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <!-- CSP：内联 style + script，唯一外部资源是同源的 vendor/morphicons（锁图标形变），无网络请求、无图片 -->
+  <!-- font-src 必须放行 data:：自定义歌词字体是主窗口用 FontFace + dataUrl 注册的，
+       桌面歌词是独立文档，要在本页重新注册同一份 dataUrl（见 applyCustomFont）。 -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'">
+  <title>Mineradio Desktop Lyrics</title>
+  <style>
+    :root{
+      --lyric-primary:#f6fdff;
+      --lyric-secondary:#a8f6ff;
+      --lyric-highlight:#fff0b8;
+      --lyric-glow:#9cffdf;
+      --lyric-font:Inter,"Noto Sans SC","PingFang SC","Microsoft YaHei",Arial,sans-serif;
+      --lyric-weight:900;
+      --lyric-letter-spacing:0px;
+      --lyric-line-height:1;
+      --lyric-size:58px;
+      --lyric-progress:0%;
+      --lyric-feather:5.5%;
+      --lyric-fit-x:1;
+      --lyric-scroll-x:0px;
+      --lyric-control-push:0px;
+      --lyric-edge-width:92px;
+      --lyric-mask-edge-width:92px;
+      --lyric-css-beat-glow:0px;
+      --lyric-shadow-soft:rgba(156,255,223,.34);
+      --lyric-shadow-glow:rgba(156,255,223,.26);
+      --lyric-shadow-hot:rgba(255,240,184,.22);
+    }
+    html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;user-select:none}
+    body{opacity:0;transition:opacity .22s ease;-webkit-app-region:no-drag}
+    body.show{opacity:1}
+    canvas{display:none}
+    .wrap{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:0 12px;pointer-events:none}
+    .stage{
+      position:relative;
+      max-width:calc(100vw - 24px);
+      padding:104px 86px 94px;
+      box-sizing:border-box;
+      pointer-events:auto;
+      cursor:default;
+      transform-style:preserve-3d;
+      transform-origin:center;
+      will-change:transform,filter;
+      contain:layout style;
+      backface-visibility:hidden;
+      -webkit-app-region:no-drag;
+    }
+    body.unlocked .stage{cursor:move}
+    body.unlocked .stage.hint-visible{cursor:move;-webkit-app-region:no-drag}
+    .lyric-viewport{
+      position:relative;
+      z-index:2;
+      display:block;
+      width:min(100%,1120px);
+      max-width:calc(100vw - 24px);
+      margin:0 auto;
+      padding:1.24em var(--lyric-edge-width) 1.34em;
+      box-sizing:border-box;
+      overflow:hidden;
+      text-align:center;
+      pointer-events:none;
+      isolation:isolate;
+      -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 var(--lyric-mask-edge-width),#000 calc(100% - var(--lyric-mask-edge-width)),transparent 100%);
+      mask-image:linear-gradient(90deg,transparent 0,#000 var(--lyric-mask-edge-width),#000 calc(100% - var(--lyric-mask-edge-width)),transparent 100%);
+      filter:drop-shadow(0 1px 2.4px rgba(4,6,12,.58)) drop-shadow(0 0 4.8px rgba(4,6,12,.30));
+      /* 小屏 + 多行时歌词块几乎铺满窗口，顶部放不下控制条；只在那种情况下
+         整体下移几像素让出顶栏（--lyric-control-push 由 positionLyricControlBar 算）。 */
+      transform:translate3d(0,var(--lyric-control-push,0px),0);
+      will-change:transform,filter;
+    }
+    body.unlocked .stage.hint-visible .lyric-viewport{pointer-events:auto;cursor:move;-webkit-app-region:no-drag}
+    .lyric-scroll{
+      display:inline-block;
+      /* 倾斜 = 绕 Y 轴的三维旋转（perspective 让远近有透视），不是画面内旋转。
+         多行时这段容器 display:none，旋转交给 .lyric-stack，不会转两次。 */
+      transform:perspective(var(--lyric-tilt-perspective,800px)) rotateY(var(--lyric-tilt, 0deg)) translate3d(var(--lyric-scroll-x),0,0) scaleX(var(--lyric-fit-x));
+      transform-origin:center;
+      will-change:transform;
+      backface-visibility:hidden;
+    }
+    .line{
+      position:relative;
+      z-index:2;
+      display:inline-block;
+      max-width:none;
+      color:#fff;
+      font-family:var(--lyric-font);
+      font-size:var(--lyric-size);
+      font-weight:var(--lyric-weight);
+      line-height:var(--lyric-line-height);
+      letter-spacing:var(--lyric-letter-spacing);
+      text-align:center;
+      white-space:nowrap;
+      overflow:visible;
+      text-overflow:clip;
+      padding:.20em .12em .34em;
+      margin:-.20em -.12em -.34em;
+      background:linear-gradient(90deg,var(--lyric-primary),var(--lyric-primary));
+      -webkit-background-clip:text;
+      background-clip:text;
+      -webkit-text-fill-color:transparent;
+      -webkit-text-stroke:.18px rgba(255,255,255,.72);
+      paint-order:stroke fill;
+      text-shadow:0 0 1px rgba(255,255,255,.34),0 0 calc(6px + var(--lyric-css-beat-glow)) var(--lyric-shadow-soft),0 0 calc(14px + var(--lyric-css-beat-glow)) var(--lyric-shadow-glow);
+      filter:none;
+      opacity:0;
+      transform:translate3d(0,0,0);
+      transform-origin:center;
+      backface-visibility:hidden;
+      will-change:opacity,filter,transform,background;
+    }
+    body.highlight .line{
+      background:linear-gradient(90deg,
+        var(--lyric-highlight) 0%,
+        var(--lyric-highlight) max(0%,calc(var(--lyric-progress) - var(--lyric-feather))),
+        var(--lyric-glow) calc(var(--lyric-progress) + 1.2%),
+        var(--lyric-primary) calc(var(--lyric-progress) + var(--lyric-feather)),
+        var(--lyric-primary) 100%);
+      -webkit-background-clip:text;
+      background-clip:text;
+    }
+    .line.in{animation:lyr-in 820ms cubic-bezier(.16,.84,.32,1.02) forwards}
+    /* ---- 单行模式的换行动效 ----
+       以前单行（默认行数 1）换行只播上面那条固定的 lyr-in，四种「换行动效」看起来
+       完全一样 —— 面板上选什么都没反应。这里按 body.motion-* 分支出不同入场，
+       和多行栈（.line-row）用同一套语义：上浮 / 3D 翻转 / 呼吸 / 静止。 */
+    @keyframes lyr-motion-slide{
+      0%{opacity:0;transform:translate3d(0,34px,0) scale(.92);filter:blur(8px)}
+      58%{opacity:1;filter:blur(0)}
+      100%{opacity:1;transform:translate3d(0,0,0) scale(1);filter:blur(0)}
+    }
+    @keyframes lyr-motion-flip{
+      0%{opacity:0;transform:perspective(620px) rotateX(-74deg) translate3d(0,10px,0);filter:blur(4px)}
+      58%{opacity:1;filter:blur(0)}
+      100%{opacity:1;transform:perspective(620px) rotateX(0deg) translate3d(0,0,0);filter:blur(0)}
+    }
+    @keyframes lyr-motion-breathe{
+      0%,100%{transform:translate3d(0,0,0) scale(1)}
+      /* 幅度不能太小：3px / 1.5% 在 58px 字号下肉眼不可见（实测「呼吸没有效果」） */
+      50%{transform:translate3d(0,-8px,0) scale(1.04)}
+    }
+    /* 呼吸的「换行反馈」：入场短促弹一下，呼吸从入场结束接上。
+       两个动画叠加在同一规则里；float-in 只 fill transform，opacity 交给 breathe 规则，
+       否则 fill 的 opacity:1 会顶掉暂停时的 .84。 */
+    @keyframes lyr-float-in{
+      0%{transform:scale(.94)}
+      100%{transform:scale(1)}
+    }
+    body.motion-slide .line.in{animation:lyr-motion-slide .60s cubic-bezier(.16,.84,.32,1) both}
+    body.motion-flip .line.in{animation:lyr-motion-flip .66s cubic-bezier(.2,.82,.24,1) both}
+    /* :not(.paused) —— 暂停时别继续呼吸，也别把 .paused 的 0.84 透明度顶掉 */
+    body.motion-float:not(.paused) .line{opacity:1;animation:lyr-motion-breathe 4.6s ease-in-out infinite}
+    body.motion-float:not(.paused) .line.in{animation:lyr-float-in .55s cubic-bezier(.2,.8,.24,1) both,lyr-motion-breathe 4.6s .55s ease-in-out infinite}
+    body.motion-none .line.in{animation:none;opacity:1}
+    /* 暂停降透明度必须带 !important：`.line.in` 的 lyr-* 动画 fill 末帧是 opacity:1，
+       动画来源的优先级高于普通作者声明，不加权重会被顶掉（实测暂停后仍是 1.0）。
+       排除 .line-next（下一句本来就该更暗，别被抬到 .84）。 */
+    body.paused .line:not(.line-next){filter:none;opacity:.84 !important}
+    .line-next{
+      display:block;
+      margin-top:.18em;
+      font-size:calc(var(--lyric-size) * 0.72);
+      font-weight:calc(var(--lyric-weight) * 0.82);
+      opacity:.48;
+      filter:none;
+      -webkit-text-stroke:.12px rgba(255,255,255,.42);
+      text-shadow:0 0 1px rgba(255,255,255,.18),0 0 8px rgba(4,6,12,.24);
+      background:linear-gradient(90deg,var(--lyric-secondary),var(--lyric-secondary));
+      -webkit-background-clip:text;
+      background-clip:text;
+      -webkit-text-fill-color:transparent;
+    }
+    body.highlight .line-next{
+      background:linear-gradient(90deg,var(--lyric-secondary),var(--lyric-secondary));
+      -webkit-background-clip:text;
+      background-clip:text;
+    }
+    .line-next:empty{display:none}
+    /* ---- 多行歌词栈（桌面歌词行数 > 1 时启用）-----------------------------
+       参考「一段连续歌词压在画面上的效果」：当前句居中放大高亮，
+       上下相邻句缩小变淡，整块可按设置倾斜，换行时只做位移动画。 */
+    body.stack-mode .stage{padding:22px 42px 26px}
+    body.stack-mode .lyric-viewport{
+      padding:.18em var(--lyric-edge-width) .26em;
+      overflow:visible;
+      /* 多行整块会整体倾斜，行尾会越过 viewport 边缘；
+         单行用的左右渐隐遮罩会把这些字直接裁掉，所以这里关掉遮罩。 */
+      -webkit-mask-image:none;
+      mask-image:none;
+    }
+    body.stack-mode .lyric-scroll{display:none}
+    .lyric-stack{
+      position:relative;
+      z-index:3;
+      display:none;
+      flex-direction:column;
+      align-items:center;
+      justify-content:center;
+      gap:var(--lyric-row-gap, 24px);
+      width:100%;
+      /* 绕 Y 轴旋转：左右两端一近一远，产生「整块被转过去一点」的三维感。
+         贴边对齐档把旋转原点移到贴边端（该点 Z=0，投影后位置固定，不会跑出窗口），
+         并加大透视距离削弱字形形变；居中档保持 800px / 中心原点的原设计。 */
+      transform:perspective(var(--lyric-tilt-perspective,800px)) rotateY(var(--lyric-tilt, 0deg));
+      transform-origin:center center;
+      transition:transform .38s cubic-bezier(.22,.8,.24,1);
+      pointer-events:none;
+      will-change:transform;
+    }
+    body.stack-mode .lyric-stack{display:flex}
+    /* 切换对齐档会同时改 --lyric-tilt-perspective 与 transform-origin，
+       若走 0.38s 的 transform 过渡，两者会被插值，前 2~3 帧文字块平滑位移
+       （实测 57px「漂移」）；控制条也会从窗口中间滑到歌词同侧。
+       切档瞬间临时关掉两者的位移过渡，倾斜滑块拖动仍保留平滑。 */
+    body.align-switch .lyric-stack{transition:none}
+    body.align-switch .lock-hint{transition:opacity .16s ease}
+    .line-row{
+      display:block;
+      max-width:100%;
+      color:#fff;
+      font-family:var(--lyric-font);
+      font-size:var(--lyric-row-size, 34px);
+      font-weight:var(--lyric-weight);
+      line-height:var(--lyric-row-line-height, 1.18);
+      letter-spacing:var(--lyric-letter-spacing);
+      text-align:center;
+      white-space:nowrap;
+      overflow:hidden;
+      text-overflow:clip;
+      background:linear-gradient(90deg,var(--lyric-primary),var(--lyric-primary));
+      -webkit-background-clip:text;
+      background-clip:text;
+      -webkit-text-fill-color:transparent;
+      -webkit-text-stroke:.12px rgba(255,255,255,.44);
+      paint-order:stroke fill;
+      text-shadow:0 0 1px rgba(255,255,255,.20),0 0 10px var(--lyric-shadow-glow);
+      opacity:0;
+      transform:translate3d(0,0,0);
+      transform-origin:center center;
+      transition:opacity .34s ease, transform .42s cubic-bezier(.2,.8,.2,1), font-size .34s ease;
+      will-change:opacity,transform;
+      backface-visibility:hidden;
+    }
+    .line-row.ghost{opacity:0}
+    .line-row.past{opacity:.5}
+    .line-row.future{opacity:.64}
+    body.paused .line-row.past{opacity:.4}
+    body.paused .line-row.future{opacity:.52}
+    .line-row.active{
+      opacity:1;
+      background:linear-gradient(90deg,
+        var(--lyric-highlight) 0%,
+        var(--lyric-highlight) max(0%,calc(var(--row-progress, 0%) - 4%)),
+        var(--lyric-glow) calc(var(--row-progress, 0%) + 1.2%),
+        var(--lyric-primary) calc(var(--row-progress, 0%) + 5.5%),
+        var(--lyric-primary) 100%);
+      -webkit-background-clip:text;
+      background-clip:text;
+      -webkit-text-stroke:.2px rgba(255,255,255,.78);
+      text-shadow:0 0 2px rgba(255,255,255,.34),0 0 calc(8px + var(--lyric-css-beat-glow)) var(--lyric-shadow-soft),0 0 calc(18px + var(--lyric-css-beat-glow)) var(--lyric-shadow-glow);
+    }
+    /* 注意：这里不能用 filter:blur() 做入场虚化。
+       Chromium 下带 filter 的元素会丢失 background-clip:text 的裁切，
+       当前句会整行画不出来（只剩阴影）。入场只用位移 / 透明度 / 3D 旋转。 */
+    @keyframes row-slide{
+      0%{opacity:0;transform:translate3d(0,26px,0)}
+      100%{opacity:1;transform:translate3d(0,0,0)}
+    }
+    @keyframes row-flip{
+      0%{opacity:0;transform:perspective(560px) rotateX(-72deg) translate3d(0,12px,0)}
+      100%{opacity:1;transform:perspective(560px) rotateX(0deg) translate3d(0,0,0)}
+    }
+    @keyframes row-breathe{
+      0%,100%{transform:translate3d(0,0,0) scale(1)}
+      /* 幅度不能太小：3px / 1.5% 在 30px 左右的行字号下肉眼不可见（实测「呼吸没有效果」） */
+      50%{transform:translate3d(0,-7px,0) scale(1.04)}
+    }
+    /* 呼吸的「换行反馈」：其他三档换行都有入场，「呼吸」换成短促弹一下 + 呼吸接续。
+       叠在 .active.enter 上（特异性高于单 breathe），fill 只占 transform/opacity，
+       暂停时整条规则不匹配（:not(.paused)），不会顶掉暂停态。 */
+    @keyframes row-float-in{
+      0%{opacity:.15;transform:scale(.94)}
+      100%{opacity:1;transform:scale(1)}
+    }
+    body.motion-slide .line-row.enter{animation:row-slide .58s cubic-bezier(.16,.84,.32,1) both}
+    body.motion-flip .line-row.enter{animation:row-flip .64s cubic-bezier(.2,.82,.24,1) both}
+    body.motion-float:not(.paused) .line-row.active{animation:row-breathe 4.6s ease-in-out infinite}
+    body.motion-float:not(.paused) .line-row.active.enter{animation:row-float-in .55s cubic-bezier(.2,.8,.24,1) both,row-breathe 4.6s .55s ease-in-out infinite}
+    body.motion-none .line-row{transition:opacity .18s linear}
+    /* ---- 文字对齐（2026-11-14）：居中 / 左对齐 / 右对齐 ------------------
+     * stage 本身已被 fitLyricText 拉到全窗宽，对齐落点有两层：
+     * ① lyric-viewport（固定宽、margin:0 auto 居中）在 stage 里的水平位置；
+     * ② viewport 内文字（含多行栈的 align-items）的对齐方向。
+     * 超长句滚动锚点也随对齐变（见 fitLyricText/updateLyricScroll 的 align 分支）。 */
+    body.align-left .stage,body.align-right .stage{padding-left:16px;padding-right:16px}
+    /* 贴边档倾斜：绕容器中心转会把贴边端推到透视极端，字形被放大/压缩 2.6 倍
+     * （实测左对齐 +35° 首字 103px、末字 50px；-35° 整行压到 215px、字宽 19px）。
+     * 改绕贴边端旋转（该点固定不动，不再需要位置补偿）+ 2400px 弱透视后，
+     * 字宽差降到 8px 内，贴边位置全角度恒定。 */
+    body.align-left,body.align-right{--lyric-tilt-perspective:2400px}
+    body.align-left .lyric-viewport{text-align:left}
+    body.align-left .lyric-stack{align-items:flex-start;transform-origin:left center}
+    body.align-left .line{text-align:left}
+    body.align-left .lyric-scroll{transform-origin:left center}
+    body.align-right .lyric-viewport{text-align:right}
+    body.align-right .lyric-stack{align-items:flex-end;transform-origin:right center}
+    body.align-right .line{text-align:right}
+    body.align-right .lyric-scroll{transform-origin:right center}
+    .lock-hint{
+      position:absolute;
+      z-index:4;
+      left:50%;
+      /* 默认 72px 是「单行档」的标定值（stage padding-top 104px - 胶囊 30px）。
+         多行档 stage padding-top 只有 22px，写死 72px 会让胶囊压在第一行歌词上
+         （实测 3 行时 hint 130..162、viewport 80..258）。运行时由
+         positionLyricControlBar() 用实测 padding-top 覆写 style.top，这里只作兜底。 */
+      top:72px;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      gap:7px;
+      min-width:92px;
+      min-height:30px;
+      padding:0 11px;
+      border-radius:999px;
+      border:1px solid color-mix(in srgb,var(--lyric-glow) 58%,rgba(255,255,255,.36));
+      background:rgba(4,6,10,.44);
+      color:rgba(255,255,255,.84);
+      font:800 12px/1 "Microsoft YaHei",sans-serif;
+      text-shadow:0 1px 10px rgba(0,0,0,.55);
+      box-shadow:0 0 20px color-mix(in srgb,var(--lyric-glow) 30%,transparent),inset 0 1px 0 rgba(255,255,255,.16);
+      opacity:0;
+      pointer-events:none;
+      transform:translateX(-50%) translateY(-8px) scale(.92);
+      transition:opacity .16s ease,transform .16s ease;
+      -webkit-app-region:no-drag;
+    }
+    /* 锁图标：Lucide lock ↔ lock-open，由 morphicons 做形状形变（弹簧），
+       不再用两段伪元素拼锁体/锁梁。24×24 网格，path 由脚本写入。 */
+    .lock-icon{
+      display:block;
+      width:13px;
+      height:13px;
+      flex:0 0 auto;
+      overflow:visible;
+    }
+    .lock-icon path{
+      fill:none;
+      stroke:var(--lyric-highlight);
+      stroke-width:2.8;
+      stroke-linecap:round;
+      stroke-linejoin:round;
+    }
+    .lyrics-close{
+      display:none;
+      align-items:center;
+      justify-content:center;
+      height:22px;
+      width:auto;
+      margin-right:-4px;
+      border:0;
+      border-left:1px solid rgba(255,255,255,.14);
+      padding:0 0 1px 9px;
+      background:transparent;
+      color:rgba(255,255,255,.82);
+      font:800 12px/1 "Microsoft YaHei",sans-serif;
+      cursor:pointer;
+      text-shadow:0 0 12px var(--lyric-primary);
+      -webkit-app-region:no-drag;
+    }
+    .lyrics-close:hover{color:#fff}
+    body.unlocked .lyrics-close{display:flex}
+    body.unlocked .stage.hint-visible .lock-hint{pointer-events:auto;-webkit-app-region:no-drag}
+    .stage.hint-visible .lock-hint{opacity:.94;transform:translateX(-50%) translateY(0) scale(1)}
+    /* 控制条跟随歌词对齐：固定在窗口居中时，左对齐的歌词会把控制条甩到「右边」。
+       按档落到歌词同侧、位于歌词正上方（stage 顶部 padding 区内，不压字）。 */
+    body.align-left .lock-hint{left:16px;transform:translateX(0) translateY(-8px) scale(.92)}
+    body.align-left .stage.hint-visible .lock-hint{transform:translateX(0) translateY(0) scale(1)}
+    body.align-right .lock-hint{left:auto;right:16px;transform:translateX(0) translateY(-8px) scale(.92)}
+    body.align-right .stage.hint-visible .lock-hint{transform:translateX(0) translateY(0) scale(1)}
+    /* 悬停播放控制条：桌面歌词行为。跟随 hint-visible 显隐，锁定时不出现
+       （锁定态窗口鼠标穿透，本来就点不到按钮）。 */
+    .lyrics-controls{
+      display:none;
+      align-items:center;
+      gap:1px;
+      margin-left:1px;
+      padding-left:7px;
+      border-left:1px solid rgba(255,255,255,.16);
+      -webkit-app-region:no-drag;
+    }
+    body.unlocked .stage.hint-visible .lyrics-controls{display:flex;pointer-events:auto}
+    .lyrics-control-btn{
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      width:24px;
+      height:22px;
+      padding:0;
+      border:0;
+      border-radius:7px;
+      background:transparent;
+      color:rgba(255,255,255,.82);
+      cursor:pointer;
+      -webkit-app-region:no-drag;
+      transition:background .16s ease,color .16s ease;
+    }
+    .lyrics-control-btn:hover{background:rgba(255,255,255,.14);color:#fff}
+    .lyrics-control-btn:active{background:rgba(255,255,255,.22)}
+    .lyrics-control-btn svg{width:13px;height:13px;fill:currentColor;pointer-events:none}
+    .lyrics-control-btn .icon-pause{display:none}
+    body:not(.paused) .lyrics-control-btn .icon-pause{display:block}
+    body:not(.paused) .lyrics-control-btn .icon-play{display:none}
+    @keyframes lyr-in{
+      0%{opacity:0;transform:translate3d(0,32px,-120px) rotateX(24deg) rotateY(-18deg) scale(.78);filter:blur(12px)}
+      58%{opacity:1;filter:blur(0)}
+      100%{opacity:1;transform:translate3d(0,0,0) rotateX(0deg) rotateY(0deg) scale(1);filter:blur(0)}
+    }
+  </style>
+</head>
+<body>
+  <canvas id="fx"></canvas>
+  <div class="wrap">
+    <div id="stage" class="stage">
+      <div id="lyricViewport" class="lyric-viewport"><div id="lyricScroller" class="lyric-scroll"><div id="line" class="line" data-text="Mineradio">Mineradio</div><div id="lineNext" class="line line-next" data-text=""></div></div><div id="lineStack" class="lyric-stack" aria-hidden="true"></div></div>
+      <div id="lockHint" class="lock-hint"><svg class="lock-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d=""></path></svg><span id="lockText">&#20013;&#38190;&#35299;&#38145;</span><div id="lyricsControls" class="lyrics-controls">
+        <button id="desktopLyricsPrevBtn" class="lyrics-control-btn" type="button" data-playback-action="prevTrack" aria-label="&#19978;&#19968;&#39318;" title="&#19978;&#19968;&#39318;"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2h2.4v20H4zM20 2v20L8.6 12z"/></svg></button>
+        <button id="desktopLyricsPlayBtn" class="lyrics-control-btn" type="button" data-playback-action="togglePlay" aria-label="&#25773;&#25918; / &#26242;&#20572;" title="&#25773;&#25918; / &#26242;&#20572;"><svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2l13 10L5 22z"/></svg><svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2h5v20H4zM15 2h5v20h-5z"/></svg></button>
+        <button id="desktopLyricsNextBtn" class="lyrics-control-btn" type="button" data-playback-action="nextTrack" aria-label="&#19979;&#19968;&#39318;" title="&#19979;&#19968;&#39318;"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.6 2H20v20h-2.4zM4 2l11.4 10L4 22z"/></svg></button>
+      </div><button id="closeLyricsBtn" class="lyrics-close" type="button" aria-label="Close desktop lyrics">&#20851;&#38381;&#26700;&#38754;&#27468;&#35789;</button></div>
+    </div>
+  </div>
+  <script src="vendor/morphicons/morphicons.global.js"></script>
+  <script>
+    'use strict';
+    var canvas = document.getElementById('fx');
+    var ctx = canvas.getContext('2d');
+    var stage = document.getElementById('stage');
+    var lyricViewport = document.getElementById('lyricViewport');
+    var line = document.getElementById('line');
+    var lineNext = document.getElementById('lineNext');
+    var lineStack = document.getElementById('lineStack');
+    var stackRows = [];
+    var stackActiveIdx = -1;
+    var stackSignature = '';
+    // 窗口正中那行的进度，用来兜住「连续两句歌词一模一样」时文本签名不变的情况
+    var stackActiveProgress = 0;
+    var lockHint = document.getElementById('lockHint');
+    var lockText = document.getElementById('lockText');
+    var closeLyricsBtn = document.getElementById('closeLyricsBtn');
+    var lyricsControls = document.getElementById('lyricsControls');
+    var lastText = '';
+    var lastAlign = '';
+    var lastNextText = '';
+    var progressText = '';
+    var displayedProgress = 0;
+    var baseFontSize = 58;
+    var renderedFontSize = 58;
+    var fitScaleX = 1;
+    // 多行栈的真实内容宽度：fitLyricText 每次算出的 clearWidth 存在这里。
+    // 多行 .line-row 的容器就是 .lyric-viewport 的内容盒，宽度必须与它一致。
+    var stackContentWidth = 0;
+    var hoverCapture = false;
+    var dragging = false;
+    var dragPointerId = null;
+    var dragLast = { x:0, y:0 };
+    // 最近一次真正挪动窗口的时间：窗口被 setBounds 移动后，Chromium 会补发一串
+    // buttons=0 的合成 move，用它区分「合成事件」和「用户真的松手了」
+    var dragMovedAt = 0;
+    var lastDrawAt = 0;
+    var layoutKey = '';
+    var hoverInside = false;
+    var hintVisible = false;
+    var hintTimer = 0;
+    /* 胶囊显隐会改变热区，过渡结束（0.16s）后再补报一次精确矩形 */
+    var hintBoundsTimer = 0;
+    var hintTopPx = null;
+    var controlPushPx = 0;
+    var lastPointerEvent = null;
+    var scrollState = { needed:false, overflow:0, limit:0, offset:0, dir:-1, holdUntil:0, lastAt:0 };
+    var live = { solar:0, beat:0, bass:0, scale:1, glow:0, spark:0, lift:0 };
+    var state = {
+      enabled:false,text:'Mineradio',nextText:'',progress:0,progressSpan:4.8,progressReceivedAt:0,playing:false,
+      playbackTime:0,playbackDuration:0,playbackRate:1,playbackReceivedAt:0,beatMapKey:'',
+      size:1,opacity:.92,clickThrough:true,cinema:true,highlightFollow:false,frameRate:60,
+      lyricGlow:true,lyricGlowBeat:true,lyricGlowStrength:.35,highBloom:0,beatGlow:0,beatPulse:0,bass:0,feather:.055,
+      lineCount:1,lines:null,tilt:0,lyricMotion:'slide',align:'center',
+      fontFamily:'Inter,"Noto Sans SC","PingFang SC","Microsoft YaHei",Arial,sans-serif',
+      fontWeight:900,letterSpacing:0,lineHeight:1,
+      colors:{primary:'#f6fdff',secondary:'#a8f6ff',highlight:'#fff0b8',glow:'#9cffdf'},
+      displayColors:{primary:'#f6fdff',secondary:'#a8f6ff',highlight:'#fff0b8',glow:'#9cffdf'}
+    };
+    var desktopBeat = {
+      key:'',
+      map:null,
+      camera:[],
+      pulse:[],
+      events:[],
+      cameraIdx:0,
+      pulseIdx:0,
+      prevTime:-1,
+      lastTriggerAt:-10,
+      pulseDrive:0,
+      glowDrive:0,
+      bassDrive:0,
+      lookahead:.075
+    };
+    var DESKTOP_BEAT_COMBOS = ['', 'downbeat', 'push', 'drop', 'rebound', 'accent'];
+    function clamp(value, min, max, fallback) {
+      var n = Number(value);
+      if (!isFinite(n)) n = fallback;
+      return Math.max(min, Math.min(max, n));
+    }
+    function rand(seed){ return Math.abs(Math.sin(seed * 9283.173) * 43758.5453) % 1; }
+    function isLocked(){ return state.clickThrough !== false; }
+    /* 状态推送是 8~42 次/秒，每次 applyState 都会重设十几个变量。值没变就不要写：
+       自定义属性的写入会让依赖它的样式整棵失效，桌面歌词窗口又是常驻的。 */
+    var rootVarCache = {};
+    function setRootVar(name, value){
+      value = String(value);
+      if (rootVarCache[name] === value) return;
+      rootVarCache[name] = value;
+      document.documentElement.style.setProperty(name, value);
+    }
+    var colorCtx = document.createElement('canvas').getContext('2d');
+    function parseCssColor(color, fallback) {
+      fallback = fallback || '#ffffff';
+      try {
+        colorCtx.fillStyle = fallback;
+        var safe = colorCtx.fillStyle;
+        colorCtx.fillStyle = String(color || fallback);
+        var css = colorCtx.fillStyle || safe;
+        var hex = css.match(/^#([0-9a-f]{6})$/i);
+        if (hex) {
+          var n = parseInt(hex[1], 16);
+          return { r:(n >> 16) & 255, g:(n >> 8) & 255, b:n & 255, a:1 };
+        }
+        var rgb = css.match(/^rgba?\(\s*([.\d]+)\s*,\s*([.\d]+)\s*,\s*([.\d]+)(?:\s*,\s*([.\d]+))?/i);
+        if (rgb) return { r:Math.round(rgb[1]), g:Math.round(rgb[2]), b:Math.round(rgb[3]), a:rgb[4] == null ? 1 : clamp(rgb[4], 0, 1, 1) };
+      } catch (e) {}
+      return { r:255, g:255, b:255, a:1 };
+    }
+    function liftedLyricColor(color, fallback, minLum) {
+      var c = parseCssColor(color, fallback);
+      var lum = (c.r * 0.299 + c.g * 0.587 + c.b * 0.114) / 255;
+      var floor = minLum == null ? .34 : minLum;
+      if (lum < floor) {
+        var lift = Math.round((floor - lum) * 255);
+        c.r = Math.min(255, c.r + lift);
+        c.g = Math.min(255, c.g + lift);
+        c.b = Math.min(255, c.b + lift);
+      }
+      return 'rgb(' + c.r + ',' + c.g + ',' + c.b + ')';
+    }
+    function normalizeLyricColor(color, fallback) {
+      var c = parseCssColor(color, fallback);
+      return 'rgb(' + c.r + ',' + c.g + ',' + c.b + ')';
+    }
+    function colorWithAlpha(color, alpha) {
+      var c = parseCssColor(color, '#ffffff');
+      return 'rgba(' + c.r + ',' + c.g + ',' + c.b + ',' + clamp(alpha, 0, 1, 1) + ')';
+    }
+    function unpackDesktopBeatEvent(row) {
+      if (typeof row === 'number') {
+        return { time:row, strength:.42, confidence:.72, impact:.42, low:.62, body:.22, snap:.16, primary:true, camera:true, pulse:true, mass:.62, sharpness:.12 };
+      }
+      if (!Array.isArray(row)) {
+        row = row || {};
+        return {
+          time:Number(row.time) || 0,
+          strength:row.strength == null ? .42 : Number(row.strength),
+          confidence:row.confidence == null ? .72 : Number(row.confidence),
+          impact:row.impact == null ? (row.strength == null ? .42 : Number(row.strength)) : Number(row.impact),
+          low:row.low == null ? .62 : Number(row.low),
+          body:row.body == null ? .22 : Number(row.body),
+          snap:row.snap == null ? .16 : Number(row.snap),
+          combo:row.combo || undefined,
+          primary:row.primary !== false,
+          camera:row.camera !== false,
+          pulse:row.pulse !== false,
+          dj:!!row.dj,
+          grid:!!row.grid,
+          kickOnly:!!row.kickOnly,
+          mass:row.mass == null ? .62 : Number(row.mass),
+          sharpness:row.sharpness == null ? .12 : Number(row.sharpness),
+          step:row.step || 0
+        };
+      }
+      var flags = row[8] || 0;
+      return {
+        time:row[0] || 0,
+        strength:row[1] == null ? .42 : row[1],
+        confidence:row[2] == null ? .72 : row[2],
+        impact:row[3] == null ? (row[1] || .42) : row[3],
+        low:row[4] == null ? .62 : row[4],
+        body:row[5] == null ? .22 : row[5],
+        snap:row[6] == null ? .16 : row[6],
+        combo:DESKTOP_BEAT_COMBOS[row[7] || 0] || undefined,
+        primary:!!(flags & 1),
+        camera:!!(flags & 2),
+        pulse:!!(flags & 4),
+        dj:!!(flags & 8),
+        grid:!!(flags & 16),
+        kickOnly:!!(flags & 32),
+        mass:row[9] == null ? .62 : row[9],
+        sharpness:row[10] == null ? .12 : row[10],
+        step:row[11] || 0
+      };
+    }
+    function desktopBeatEventTime(ev) {
+      return ev && isFinite(ev.time) ? Number(ev.time) : 0;
+    }
+    function sortDesktopBeatEvents(list) {
+      return (list || [])
+        .map(unpackDesktopBeatEvent)
+        .filter(function(ev){ return ev && isFinite(ev.time) && ev.time >= 0; })
+        .sort(function(a,b){ return desktopBeatEventTime(a) - desktopBeatEventTime(b); });
+    }
+    function clearDesktopBeatMap(key) {
+      desktopBeat.key = key || '';
+      desktopBeat.map = null;
+      desktopBeat.camera = [];
+      desktopBeat.pulse = [];
+      desktopBeat.events = [];
+      desktopBeat.cameraIdx = 0;
+      desktopBeat.pulseIdx = 0;
+      desktopBeat.prevTime = -1;
+      desktopBeat.lastTriggerAt = -10;
+      desktopBeat.pulseDrive = 0;
+      desktopBeat.glowDrive = 0;
+      desktopBeat.bassDrive = 0;
+    }
+    function normalizeDesktopBeatMapPayload(packed) {
+      if (!packed) return null;
+      var camera = sortDesktopBeatEvents(packed.cameraBeats || packed.beats || packed.kicks || []);
+      var pulse = sortDesktopBeatEvents(packed.pulseBeats || packed.kicks || []);
+      return {
+        cameraBeats:camera,
+        pulseBeats:pulse,
+        duration:Number(packed.duration) || 0,
+        partialUntilSec:Number(packed.partialUntilSec) || 0,
+        visualBeatCount:Number(packed.visualBeatCount) || camera.length,
+        tempoSource:packed.tempoSource || 'local'
+      };
+    }
+    function syncDesktopBeatCursor(t, preserve) {
+      t = isFinite(t) ? Math.max(0, t) : 0;
+      desktopBeat.cameraIdx = 0;
+      desktopBeat.pulseIdx = 0;
+      while (desktopBeat.cameraIdx < desktopBeat.camera.length && desktopBeatEventTime(desktopBeat.camera[desktopBeat.cameraIdx]) < t - .040) desktopBeat.cameraIdx++;
+      while (desktopBeat.pulseIdx < desktopBeat.pulse.length && desktopBeatEventTime(desktopBeat.pulse[desktopBeat.pulseIdx]) < t - .026) desktopBeat.pulseIdx++;
+      desktopBeat.events = [];
+      desktopBeat.prevTime = t;
+      desktopBeat.lastTriggerAt = t - .42;
+      if (!preserve) {
+        desktopBeat.pulseDrive = 0;
+        desktopBeat.glowDrive = 0;
+        desktopBeat.bassDrive = 0;
+      }
+    }
+    function applyDesktopPlayback(payload) {
+      if (!payload) return;
+      state.playbackTime = Math.max(0, Number(payload.time) || 0);
+      state.playbackDuration = Math.max(0, Number(payload.duration) || 0);
+      state.playbackRate = clamp(Number(payload.rate) || 1, .25, 4, 1);
+      state.playbackReceivedAt = performance.now();
+    }
+    function currentDesktopPlaybackTime(nowMs) {
+      var t = Math.max(0, Number(state.playbackTime) || 0);
+      if (state.playing) t += Math.max(0, nowMs - (state.playbackReceivedAt || nowMs)) * .001 * clamp(state.playbackRate, .25, 4, 1);
+      if (state.playbackDuration > 0) t = Math.min(state.playbackDuration + .12, t);
+      return t;
+    }
+    function applyDesktopBeatMapPayload(next) {
+      next = next || {};
+      var key = next.beatMapKey == null ? desktopBeat.key : String(next.beatMapKey || '');
+      var hasMapPayload = Object.prototype.hasOwnProperty.call(next, 'beatMap');
+      if (!hasMapPayload && key === desktopBeat.key) return;
+      /* 同一张节拍图被重复下发时不能重建：重建会跑一遍 unpack/排序，并把
+         pulseDrive/glowDrive/bassDrive 清零，表现为鼓点脉冲每隔几十毫秒被打断
+         （主进程的状态是累积合并的，一旦发过 beatMap，之后每条状态都会带上它）。 */
+      if (hasMapPayload && key === desktopBeat.key && desktopBeat.camera.length) return;
+      if (!hasMapPayload) {
+        clearDesktopBeatMap(key);
+        return;
+      }
+      var map = normalizeDesktopBeatMapPayload(next.beatMap);
+      if (!map || (!map.cameraBeats.length && !map.pulseBeats.length)) {
+        clearDesktopBeatMap(key);
+        return;
+      }
+      desktopBeat.key = key;
+      desktopBeat.map = map;
+      desktopBeat.camera = map.cameraBeats;
+      desktopBeat.pulse = map.pulseBeats.length ? map.pulseBeats : map.cameraBeats;
+      syncDesktopBeatCursor(currentDesktopPlaybackTime(performance.now()), false);
+    }
+    function beatEaseInOut(t) {
+      t = clamp(t, 0, 1, 0);
+      return t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+    }
+    function scheduleDesktopBeatCamera(ev) {
+      var time = desktopBeatEventTime(ev);
+      if (!isFinite(time)) return;
+      var strength = clamp(ev.strength == null ? .72 : ev.strength, 0, 1, .72);
+      var confidence = clamp(ev.confidence == null ? .72 : ev.confidence, 0, 1, .72);
+      var impact = clamp(ev.impact == null ? strength : ev.impact, 0, 1, strength);
+      if (ev.primary === false && impact < .64) return;
+      if (impact < .16 && strength < .52) return;
+      if (confidence < .25 && strength < .66) return;
+      var low = clamp(ev.low == null ? .62 : ev.low, 0, 1.4, .62);
+      var body = clamp(ev.body == null ? .22 : ev.body, 0, 1.2, .22);
+      var snap = clamp(ev.snap == null ? .16 : ev.snap, 0, 1.2, .16);
+      var mass = clamp(ev.mass == null ? (low * .72 + body * .34 + strength * .18) : ev.mass, 0, 1, .62);
+      var sharpness = clamp(ev.sharpness == null ? snap : ev.sharpness, 0, 1, snap);
+      var combo = ev.combo || (Math.floor(time * 2.7) % 4 === 0 ? 'downbeat' : undefined);
+      var minGap = ev.dj ? Math.max(.245, Math.min(.430, ev.step ? ev.step * .54 : .315)) : .385;
+      if (time - desktopBeat.lastTriggerAt < minGap && strength < .88) return;
+      desktopBeat.lastTriggerAt = time;
+      var amp = Math.max(.08, Math.min(ev.dj ? .88 : .72, .13 + strength * .34 + confidence * .06 + mass * .15 + snap * .04));
+      amp *= .72 + impact * .48;
+      if (combo === 'downbeat') amp *= 1.12;
+      else if (combo === 'push') amp *= .84;
+      else if (combo === 'drop') amp *= .98;
+      else if (combo === 'rebound') amp *= .74;
+      else if (combo === 'accent') amp *= 1.14;
+      var attack = Math.max(.014, Math.min(.038, .028 * (1.18 - sharpness * .55)));
+      var hold = Math.max(.014, Math.min(.052, .030 * (.62 + low * .55 + body * .25)));
+      var release = Math.max(.110, Math.min(.255, .185 * (.76 + mass * .56 + body * .18 - sharpness * .18)));
+      if (ev.dj) {
+        attack = Math.max(.010, attack * .72);
+        hold = Math.max(.016, hold * .82);
+        release = Math.max(.116, release * 1.04);
+        amp *= 1.10;
+      }
+      desktopBeat.events.push({
+        start:time - attack,
+        hit:time,
+        amp:Math.min(1, amp),
+        attack:attack,
+        hold:hold,
+        release:release,
+        low:low,
+        body:body,
+        snap:snap,
+        mass:mass,
+        combo:combo
+      });
+      if (desktopBeat.events.length > 10) desktopBeat.events.splice(0, desktopBeat.events.length - 10);
+    }
+    function triggerDesktopBeatPulse(ev) {
+      var strength = clamp(ev.strength == null ? .42 : ev.strength, 0, 1, .42);
+      var impact = clamp(ev.impact == null ? strength : ev.impact, 0, 1, strength);
+      var low = clamp(ev.low == null ? .62 : ev.low, 0, 1.4, .62);
+      var body = clamp(ev.body == null ? .22 : ev.body, 0, 1.2, .22);
+      var combo = ev.combo;
+      var lift = combo === 'downbeat' ? .08 : (combo === 'drop' ? .04 : 0);
+      var pulse = .14 + strength * .46 + impact * .18 + body * .08 + lift;
+      if (ev.dj) pulse = .12 + strength * .50 + impact * .28 + lift * .70;
+      desktopBeat.pulseDrive = Math.max(desktopBeat.pulseDrive, Math.min(ev.dj ? .98 : .82, pulse));
+      desktopBeat.glowDrive = Math.max(desktopBeat.glowDrive, Math.min(1.16, .18 + impact * .52 + strength * .28));
+      desktopBeat.bassDrive = Math.max(desktopBeat.bassDrive, Math.min(1.08, low * (.40 + impact * .42) + body * .12));
+    }
+    function tickDesktopBeatMap(t, dt) {
+      var hasMap = !!(desktopBeat.map && (desktopBeat.camera.length || desktopBeat.pulse.length));
+      dt = clamp(dt, .001, .12, 1 / 60);
+      if (!hasMap || !state.playing || state.cinema === false) {
+        desktopBeat.pulseDrive *= Math.pow(.08, dt);
+        desktopBeat.glowDrive *= Math.pow(.10, dt);
+        desktopBeat.bassDrive *= Math.pow(.14, dt);
+        desktopBeat.events = [];
+        return { active:hasMap, beat:desktopBeat.pulseDrive, glow:desktopBeat.glowDrive, bass:desktopBeat.bassDrive };
+      }
+      if (desktopBeat.prevTime >= 0 && Math.abs(t - desktopBeat.prevTime) > .55) syncDesktopBeatCursor(t, false);
+      desktopBeat.prevTime = t;
+      if (desktopBeat.map.partialUntilSec && t > desktopBeat.map.partialUntilSec + desktopBeat.lookahead + .12) {
+        desktopBeat.pulseDrive *= Math.pow(.10, dt);
+        desktopBeat.glowDrive *= Math.pow(.12, dt);
+        desktopBeat.bassDrive *= Math.pow(.16, dt);
+        return { active:true, beat:desktopBeat.pulseDrive, glow:desktopBeat.glowDrive, bass:desktopBeat.bassDrive };
+      }
+      while (desktopBeat.cameraIdx < desktopBeat.camera.length) {
+        var cam = desktopBeat.camera[desktopBeat.cameraIdx];
+        if (desktopBeatEventTime(cam) > t + desktopBeat.lookahead) break;
+        scheduleDesktopBeatCamera(cam);
+        desktopBeat.cameraIdx++;
+      }
+      while (desktopBeat.pulseIdx < desktopBeat.pulse.length) {
+        var pulse = desktopBeat.pulse[desktopBeat.pulseIdx];
+        if (desktopBeatEventTime(pulse) > t + .018) break;
+        triggerDesktopBeatPulse(pulse);
+        desktopBeat.pulseIdx++;
+      }
+      var beat = desktopBeat.pulseDrive;
+      var glow = desktopBeat.glowDrive;
+      var bass = desktopBeat.bassDrive;
+      var keep = [];
+      for (var i = 0; i < desktopBeat.events.length; i++) {
+        var ev = desktopBeat.events[i];
+        var local = t - ev.start;
+        var end = ev.attack + ev.hold + ev.release;
+        if (local < -desktopBeat.lookahead || local > end + .060) continue;
+        keep.push(ev);
+        if (local < 0) continue;
+        var val = 0;
+        if (local < ev.attack) val = beatEaseInOut(local / ev.attack);
+        else if (local < ev.attack + ev.hold) val = 1;
+        else val = Math.pow(1 - clamp((local - ev.attack - ev.hold) / ev.release, 0, 1, 1), 1.72);
+        beat = Math.max(beat, ev.amp * val * 1.38);
+        glow = Math.max(glow, (.18 + ev.amp * .92 + ev.mass * .12) * val);
+        bass = Math.max(bass, (ev.low * .62 + ev.body * .18 + ev.amp * .18) * val);
+      }
+      desktopBeat.events = keep;
+      desktopBeat.pulseDrive *= Math.pow(.08, dt);
+      desktopBeat.glowDrive *= Math.pow(.10, dt);
+      desktopBeat.bassDrive *= Math.pow(.14, dt);
+      return {
+        active:true,
+        beat:clamp(beat, 0, 1.35, 0),
+        glow:clamp(glow, 0, 1.45, 0),
+        bass:clamp(bass, 0, 1.2, 0)
+      };
+    }
+    function resize(){
+      /* 画布只用于 measureText（display:none，不参与绘制），不需要按窗口尺寸分配。 */
+      fitLyricText(true);
+      renderLyricStack(true);
+    }
+    function measureLineWidth(fontSize) {
+      ctx.save();
+      ctx.font = state.fontWeight + ' ' + fontSize + 'px ' + state.fontFamily;
+      var text = line.textContent || 'Mineradio';
+      var width = ctx.measureText(text).width;
+      ctx.restore();
+      width += Math.max(0, Array.from(text).length - 1) * fontSize * state.letterSpacing;
+      return Math.max(1, width);
+    }
+    function lyricScrollInitialHoldMs() {
+      return Math.round(clamp(state.progressSpan * 130, 140, 520, 320));
+    }
+    function lyricScrollEase(t) {
+      t = clamp(t, 0, 1, 0);
+      return t * t * t * (t * (t * 6 - 15) + 10);
+    }
+    function fitLyricText(force) {
+      var safeWidth = Math.max(300, innerWidth - 8);
+      var edgeWidth = Math.round(clamp(safeWidth * .085, 54, 116, 92));
+      // 左/右对齐：viewport 铺满窗口、渐隐区收窄到 ~35%（贴边的歌词不该离窗边 90px+）
+      var aligned = state.align === 'left' || state.align === 'right';
+      if (aligned) edgeWidth = Math.max(32, Math.round(edgeWidth * .35));
+      var viewportWidth = aligned
+        ? Math.max(280, safeWidth - 48)
+        : Math.round(Math.max(280, Math.min(safeWidth - 12, innerWidth - Math.min(240, Math.max(88, innerWidth * .13)))));
+      var clearWidth = Math.max(160, viewportWidth - edgeWidth * 2);
+      // 多行 .line-row 的可用宽度就是这块内容盒的宽度（stage 侧 padding 和 viewport
+      // 两侧渐隐区都已经扣掉）。以前 fitRowText 用的是 innerWidth-96，比真实容器宽
+      // 250px 左右 —— 长句被判「放得下」，实际会被 .line-row{overflow:hidden} 切掉两端。
+      stackContentWidth = clearWidth;
+      var readableWidth = clearWidth;
+      var maxHeight = Math.max(64, innerHeight - 188);
+      var nextLayoutKey = [
+        line.textContent || '',
+        baseFontSize,
+        state.fontFamily,
+        state.fontWeight,
+        state.letterSpacing,
+        state.lineHeight,
+        innerWidth,
+        innerHeight,
+        state.align
+      ].join('|');
+      if (!force && nextLayoutKey === layoutKey) return;
+      layoutKey = nextLayoutKey;
+      // 对齐档：viewport 铺满窗口（margin 0），文字靠 text-align 定位；stage 侧 padding
+      // 已由 body.align-* 收窄，edge 渐隐区也按档收窄（居中档保持原有居中布局不动）。
+      if (state.align === 'center') {
+        lyricViewport.style.marginLeft = 'auto';
+        lyricViewport.style.marginRight = 'auto';
+      } else {
+        lyricViewport.style.marginLeft = '0px';
+        lyricViewport.style.marginRight = '0px';
+      }
+      stage.style.width = safeWidth + 'px';
+      stage.style.maxWidth = safeWidth + 'px';
+      lyricViewport.style.width = viewportWidth + 'px';
+      lyricViewport.style.maxWidth = Math.max(280, (aligned ? safeWidth - 48 : safeWidth - 12)) + 'px';
+      setRootVar('--lyric-edge-width', edgeWidth + 'px');
+      var size = baseFontSize;
+      fitScaleX = 1;
+      // 下限跟着基准字号走：写死 24px 会让 size 调得很小时仍被卡在 24px，
+      // 用户看到的就是「拉到最小还是有点大」。
+      var minSize = Math.max(13, Math.min(32, baseFontSize * .55));
+      // 倾斜 = 绕 Y 轴旋转，只会让近端横向探出，不再有竖向溢出；
+      // 按横向余量收窄可用宽度，并关掉倾斜时的横向滚动（滚动位移会跟着转）。
+      if (state.tilt) {
+        readableWidth = Math.max(220, readableWidth - stackTiltOverhang());
+      }
+      var maxScrollableWidth = state.tilt ? readableWidth : readableWidth * 1.76;
+      for (var i = 0; i < 24; i++) {
+        var width = measureLineWidth(size);
+        var height = size * state.lineHeight;
+        if ((width <= maxScrollableWidth && height <= maxHeight) || size <= minSize) break;
+        size = Math.max(minSize, size - Math.max(1.25, size * .062));
+      }
+      var measuredWidth = measureLineWidth(size);
+      var maxRenderedWidth = state.tilt ? readableWidth : readableWidth * 1.82;
+      if (measuredWidth > maxRenderedWidth) {
+        fitScaleX = clamp(maxRenderedWidth / measuredWidth, .72, 1, 1);
+      }
+      var scaledWidth = measuredWidth * fitScaleX;
+      var travelWidth = Math.max(0, scaledWidth - clearWidth);
+      var clearTailMargin = Math.max(58, Math.min(edgeWidth * 1.18, size * 1.08));
+      var centeredTailLimit = scaledWidth > clearWidth * 1.28 ? Math.max(0, scaledWidth / 2 - clearWidth * .18) : 0;
+      // 滚动行程按对齐锚点：居中=静止时居中，滚半个行程即可露出另一端；
+      // 左/右对齐=静止时贴该侧边缘，要滚过完整 travelWidth 才能露出另一端。
+      if (state.align === 'left' || state.align === 'right') {
+        scrollState.limit = travelWidth > 0 ? travelWidth + clearTailMargin : 0;
+        scrollState.overflow = scrollState.limit;
+      } else {
+        scrollState.limit = travelWidth > 0 ? Math.max(travelWidth / 2 + clearTailMargin, centeredTailLimit) : 0;
+        scrollState.overflow = scrollState.limit * 2;
+      }
+      scrollState.needed = travelWidth > Math.max(16, size * .18);
+      var maskEdgeWidth = scrollState.needed ? Math.round(clamp(edgeWidth * .44, 26, 58, 42)) : edgeWidth;
+      if (!scrollState.needed) {
+        scrollState.offset = 0;
+        scrollState.dir = -1;
+        scrollState.holdUntil = 0;
+        scrollState.lastAt = 0;
+      } else {
+        var limit = scrollState.limit || scrollState.overflow / 2;
+        if (!isFinite(scrollState.offset) || Math.abs(scrollState.offset) > limit + 8) {
+          scrollState.offset = 0;
+          scrollState.dir = -1;
+          scrollState.holdUntil = performance.now() + lyricScrollInitialHoldMs();
+        }
+      }
+      renderedFontSize = Math.round(size);
+      setRootVar('--lyric-size', renderedFontSize + 'px');
+      setRootVar('--lyric-letter-spacing', (renderedFontSize * state.letterSpacing).toFixed(2) + 'px');
+      setRootVar('--lyric-fit-x', fitScaleX.toFixed(4));
+      setRootVar('--lyric-mask-edge-width', maskEdgeWidth + 'px');
+      setRootVar('--lyric-scroll-x', scrollState.offset.toFixed(2) + 'px');
+      positionLyricControlBar();
+      sendHotBounds();
+    }
+    function updateLyricScroll(nowMs, progress) {
+      if (!scrollState.needed) {
+        if (scrollState.offset !== 0) {
+          scrollState.offset = 0;
+          setRootVar('--lyric-scroll-x', '0px');
+        }
+        return;
+      }
+      var limit = Math.max(0, scrollState.limit || scrollState.overflow / 2);
+      scrollState.lastAt = nowMs;
+      if (limit > 0) {
+        var p = clamp(progress == null ? state.progress : progress, 0, 1, 0);
+        var rawP = currentRawProgress();
+        var finalCatch = clamp((rawP - .88) / .12, 0, 1, 0);
+        p = Math.max(p, rawP - .10 * finalCatch);
+        var spanMs = Math.max(450, state.progressSpan * 1000);
+        var startGate = clamp(lyricScrollInitialHoldMs() / spanMs, .035, .18, .08);
+        var longLineBias = clamp(limit / Math.max(260, innerWidth), 0, .30, .12);
+        var shortLineBias = clamp((4.8 - state.progressSpan) / 8, 0, .16, 0);
+        var endGate = clamp(.84 - longLineBias * .38 - shortLineBias * .50, .62, .88, .78);
+        if (endGate <= startGate + .12) endGate = startGate + .12;
+        var travel = lyricScrollEase((p - startGate) / (endGate - startGate));
+        // 右对齐时静止贴右缘、向右滚（正位移）才能露出左端；居中/左对齐向左滚（负位移）
+        var sgn = state.align === 'right' ? 1 : -1;
+        var targetOffset = sgn * limit * travel;
+        if (p >= endGate) targetOffset = sgn * limit;
+        if (nowMs < scrollState.holdUntil && p < startGate) targetOffset = 0;
+        var lo = Math.min(0, sgn * limit), hi = Math.max(0, sgn * limit);
+        var prev = scrollState.offset;
+        var next = sgn < 0 ? Math.min(prev, targetOffset) : Math.max(prev, targetOffset);
+        scrollState.offset = Math.max(lo, Math.min(hi, next));
+      }
+      setRootVar('--lyric-scroll-x', scrollState.offset.toFixed(2) + 'px');
+    }
+    function replayLineAnimation() {
+      line.classList.remove('in');
+      void line.offsetWidth;
+      line.classList.add('in');
+    }
+    // ---- 多行歌词栈 --------------------------------------------------------
+    var DESKTOP_ROW_COUNTS = [1, 3, 5, 7, 10];
+    function normalizeRowCount(value) {
+      var n = Math.round(Number(value) || 0);
+      if (DESKTOP_ROW_COUNTS.indexOf(n) >= 0) return n;
+      var best = 1, bestGap = Infinity;
+      for (var i = 0; i < DESKTOP_ROW_COUNTS.length; i++) {
+        var gap = Math.abs(DESKTOP_ROW_COUNTS[i] - n);
+        if (gap < bestGap) { bestGap = gap; best = DESKTOP_ROW_COUNTS[i]; }
+      }
+      return best;
+    }
+    function normalizeRowMotion(value) {
+      return /^(slide|flip|float|none)$/.test(String(value || '')) ? String(value) : 'slide';
+    }
+    function normalizeLyricsAlign(value) {
+      return /^(left|center|right)$/.test(String(value || '')) ? String(value) : 'center';
+    }
+    /* 行数越多单行越小；当前句比相邻句再大一点，形成图片里那种「中间一句最亮」的层次 */
+    function rowFontFor(count, active) {
+      var factor = count <= 1 ? 1
+        : (count === 3 ? .80
+          : (count === 5 ? .68
+            : (count === 7 ? .58 : .46)));
+      var size = baseFontSize * factor * (active ? 1 : .82);
+      // 下限要跟着基准字号走（size 最小 0.45 → 26px 基准），否则小字号下各行的比例会被压平
+      return Math.max(11, Math.round(size));
+    }
+    /* 字号只按宽度缩还不够：10 行 + 最大字号 + 行距拉满时整块会高过窗口，最后几行被裁掉。
+     * 这里按「窗口可用高度」再压一次，保证任意行数/字号下都在可视区内。
+     * 总高 = count * 字号 * line-height + (count-1) * gap，其中 gap 与字号无关，
+     * 所以要先把 gap 占掉的高度扣掉再换算字号，不能直接按比例乘。 */
+    function fitStackByHeight(count, fontSize) {
+      if (count <= 1) return fontSize;
+      var lineHeight = Number(state.lineHeight) || 1;
+      var gap = 6 + 18 * lineHeight;
+      var fixed = (count - 1) * gap;
+      var limit = Math.max(160, innerHeight * 0.94);
+      if (count * fontSize * lineHeight + fixed <= limit) return fontSize;
+      var allowed = (limit - fixed) / (count * lineHeight);
+      return Math.max(9, Math.floor(Math.min(fontSize, allowed)));
+    }
+    function ensureStackRows(count) {
+      if (!lineStack) return;
+      while (stackRows.length > count) {
+        var extra = stackRows.pop();
+        if (extra && extra.parentNode) extra.parentNode.removeChild(extra);
+      }
+      while (stackRows.length < count) {
+        var row = document.createElement('div');
+        row.className = 'line-row ghost';
+        row.textContent = '';
+        lineStack.appendChild(row);
+        stackRows.push(row);
+      }
+    }
+    /* 倾斜是绕 Y 轴的三维旋转：透视会把「近端」放大，屏幕上的 |x| 从 w/2 变成
+     * (w/2)·cosθ / (1 - (w/2)·sinθ/d)，差值就是需要额外预留的横向余量。
+     * 近端只在一侧，但这里按两侧对称预留（保守，不会裁字）。 */
+    var LYRIC_ROTATE_PERSPECTIVE = 800; // 必须与 CSS 里的 perspective(800px) 一致
+    function rotateYOverhang(width) {
+      var rad = Math.abs(state.tilt) * Math.PI / 180;
+      if (!rad) return 0;
+      var half = Math.max(60, (Number(width) || 0) / 2);
+      var denom = 1 - (half * Math.sin(rad)) / LYRIC_ROTATE_PERSPECTIVE;
+      if (denom <= 0.2) return Math.round(half);
+      return Math.max(0, Math.round((half * Math.cos(rad)) / denom - half));
+    }
+    /* 贴边档的倾斜由 CSS 处理：body.align-* 把 .lyric-stack 的 transform-origin
+     * 移到贴边端（该点 Z=0，投影后固定不动，无需位置补偿），并用
+     * --lyric-tilt-perspective 加大透视距离削弱字形形变。 */
+    /* 每行的可用宽度上限（和 fitRowText 里同一条公式，供倾斜预留量复用）。
+       优先用 fitLyricText 量出来的真实内容宽；首次渲染前退回旧估算值。 */
+    function stackRowMaxWidth() {
+      if (typeof stackContentWidth === 'number' && stackContentWidth > 0) {
+        return Math.max(220, Math.min(stackContentWidth, 1180));
+      }
+      return Math.max(220, Math.min(innerWidth - 96, 1180));
+    }
+    function stackTiltOverhang() {
+      if (!state.tilt) return 0;
+      return rotateYOverhang(stackRowMaxWidth());
+    }
+    /* 单行过长时按可用宽度缩小字号（不截断、不省略号，避免把一句歌词切碎） */
+    function fitRowText(row, fontSize, overhang) {
+      var text = row.textContent || '';
+      if (!text) return fontSize;
+      // 留 1.5% 余量：canvas measureText 与 DOM 实际排版有亚像素差异，
+      // 按容器宽刚好缩完仍会溢出十几像素（实测 30 字行 825 容器溢 15px），
+      // 溢出会被 .line-row{overflow:hidden} 静默切掉最后一两个字。
+      var maxWidth = Math.max(220, stackRowMaxWidth() * .985 - (overhang || 0) * 2);
+      ctx.save();
+      ctx.font = state.fontWeight + ' ' + fontSize + 'px ' + state.fontFamily;
+      var width = ctx.measureText(text).width + Math.max(0, Array.from(text).length - 1) * fontSize * state.letterSpacing;
+      ctx.restore();
+      if (width <= maxWidth) return fontSize;
+      return Math.max(11, Math.round(fontSize * (maxWidth / width)));
+    }
+    function updateStackProgress(progress) {
+      if (stackActiveIdx < 0 || !stackRows.length) return;
+      var row = stackRows[stackActiveIdx];
+      if (row) row.style.setProperty('--row-progress', (clamp(progress, 0, 1, 0) * 100).toFixed(2) + '%');
+    }
+    function renderLyricStack(force) {
+      var count = normalizeRowCount(state.lineCount);
+      var rows = Array.isArray(state.lines) ? state.lines : null;
+      var stackMode = count > 1 && !!rows && rows.length > 0;
+      document.body.classList.toggle('stack-mode', stackMode);
+      if (!stackMode) {
+        stackActiveIdx = -1;
+        stackSignature = '';
+        stackActiveProgress = 0;
+        positionLyricControlBar();
+        return;
+      }
+      ensureStackRows(count);
+      var activeIdx = -1;
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i] && rows[i].active) { activeIdx = i; break; }
+      }
+      var activeChanged = activeIdx !== stackActiveIdx;
+      var overhang = stackTiltOverhang();
+      var signature = '';
+      var activeProgress = 0;
+      for (var j = 0; j < stackRows.length; j++) {
+        var row = stackRows[j];
+        var data = rows[j] || { text: '', progress: 0, active: false };
+        var text = String(data.text || '');
+        if (row.textContent !== text) row.textContent = text;
+        row.classList.toggle('ghost', !text);
+        row.classList.toggle('past', !!text && j < activeIdx);
+        row.classList.toggle('future', !!text && j > activeIdx);
+        row.classList.toggle('active', !!data.active && !!text);
+        row.style.fontSize = fitStackByHeight(count, fitRowText(row, rowFontFor(count, !!data.active), overhang)) + 'px';
+        if (data.active) {
+          row.style.setProperty('--row-progress', (clamp(data.progress, 0, 1, 0) * 100).toFixed(2) + '%');
+          activeProgress = clamp(data.progress, 0, 1, 0);
+        }
+        signature += text + '\u001f';
+      }
+      stackActiveIdx = activeIdx;
+      /* 只有「换到新的一句」才播入场动效；同一句的进度推进不重播，避免一直闪。
+       * 注意：payload 里 active 恒定落在窗口正中（desktopLyricWindow 的 k === half），
+       * 所以 activeIdx 永远是同一个数字 —— 光比 activeIdx 永远不会触发，换行时
+       * 四种动效看起来完全一样。真正的换行信号是「整窗文本签名变了」；
+       * 连续两句歌词字面相同的情况再用「进度回退」兜住。 */
+      var progressReset = activeIdx >= 0 && activeProgress + .5 < stackActiveProgress;
+      var lineChanged = activeChanged || signature !== stackSignature || progressReset;
+      stackSignature = signature;
+      stackActiveProgress = activeProgress;
+      if (lineChanged && activeIdx >= 0 && stackRows[activeIdx] && state.lyricMotion !== 'none') {
+        var activeRow = stackRows[activeIdx];
+        activeRow.classList.remove('enter');
+        void activeRow.offsetWidth;
+        activeRow.classList.add('enter');
+      }
+      positionLyricControlBar();
+      if (force) sendHotBounds();
+    }
+    /* 锁图标：Lucide lock / lock-open（24×24 stroke，锁体 + 锁梁两段子路径）。
+       锁体和锁梁的子路径数一致，morphicons 能把锁梁「抽出来」而不是交叉淡入淡出。
+       库没加载 / 创建失败时直接写 d 落位，图标照样正确，只是没有形变。 */
+    var LOCK_ICON_D = 'M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z M7 11V7a5 5 0 0 1 10 0v4';
+    var UNLOCK_ICON_D = 'M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z M7 11V7a5 5 0 0 1 9.9-1';
+    var lockIconMorph = null;
+    var lockIconLocked = null;
+    function syncLockIcon(locked) {
+      var svg = document.querySelector('.lock-icon');
+      if (!svg) return;
+      var path = svg.querySelector('path');
+      if (!path) return;
+      var want = locked ? LOCK_ICON_D : UNLOCK_ICON_D;
+      if (!lockIconMorph) {
+        // 首次：先落位保证画得出来，再交给库接管后续形变
+        path.setAttribute('d', want);
+        lockIconLocked = !!locked;
+        if (!window.Morphicons || typeof window.Morphicons.createMorph !== 'function') return;
+        try {
+          lockIconMorph = window.Morphicons.createMorph(path, want);
+        } catch (err) {
+          lockIconMorph = null;
+          console.warn('[desktopLyrics] lock morph unavailable:', err);
+        }
+        return;
+      }
+      // 状态轮询会反复调到这里，没变就不要再发一次形变
+      if (lockIconLocked === !!locked) return;
+      lockIconLocked = !!locked;
+      try { lockIconMorph.morphTo(want, 'snappy'); } catch (err) {}
+    }
+    function syncLockClasses() {
+      var locked = isLocked();
+      document.body.classList.toggle('locked', locked);
+      document.body.classList.toggle('unlocked', !locked);
+      if (lockText) lockText.textContent = locked ? '\u4e2d\u952e\u89e3\u9501' : '\u4e2d\u952e\u9501\u5b9a';
+      syncLockIcon(locked);
+    }
+    function setPointerCapture(active) {
+      active = !!active;
+      if (active === hoverCapture) return;
+      hoverCapture = active;
+      if (window.desktopOverlay && window.desktopOverlay.setLyricsPointerCapture) {
+        window.desktopOverlay.setLyricsPointerCapture(active).catch(function(){});
+      }
+    }
+    /* 控制条放到歌词正上方（2026-11-15）：胶囊原来固定 top:72px，是按单行档
+     * stage padding-top:104px 标定的；多行档 stage padding 只有 22px，于是胶囊
+     * 直接落在歌词块中间（用户截图：功能按钮压在第一/二行歌词上）。
+     * lyricViewport 是 stage 里唯一的普通流子元素，所以
+     *   viewport.top === stage.top + stage.paddingTop
+     * 成立，且 paddingTop 只由 stack-mode 决定，与文字内容/宽度/字号动画无关。
+     * 因此用 paddingTop 反推胶囊 top：单行 104-32-10=62px，多行 22-32-10=-20px。
+     * 这样切对齐档、换行、字号过渡都不会让胶囊上下跳；只有窗口极矮时按
+     * 「窗口顶部至少留 8px」夹紧，避免胶囊跑到窗口外看不见。 */
+    /* 预测「最坏情况下」歌词 viewport 距窗口顶部还有多远。只用行数/字号/行高/窗口高度，
+       与具体歌词文字宽度无关 —— 否则每换一句（长句会压小字号）下移量都变，歌词就会上下跳。
+       取行号上限（rowFontFor 的最大字号 × count）+ fitStackByHeight 的高度上限，
+       得到的是保守下界：实际文字只会比它更靠下。 */
+    function lyricPredictedViewportTop() {
+      var count = state.lineCount;
+      if (count <= 1) return innerHeight;
+      var lh = Number(state.lineHeight) || 1;
+      var gap = 6 + 18 * lh;
+      var factor = count === 3 ? .80 : (count === 5 ? .68 : (count === 7 ? .58 : .46));
+      var maxFont = Math.max(11, Math.round(baseFontSize * factor));
+      var cap = Math.max(160, innerHeight * .94);
+      var stackH = Math.min(count * maxFont * lh + (count - 1) * gap, cap);
+      var stageH = 22 + 26 + 8 + stackH;
+      return Math.max(0, (innerHeight - stageH) / 2) + 22 + 3;
+    }
+    function positionLyricControlBar() {
+      if (!lockHint || !stage || !lyricViewport) return;
+      var padTop = parseFloat(getComputedStyle(stage).paddingTop);
+      if (!isFinite(padTop)) padTop = 104;
+      var hintH = lockHint.offsetHeight || 30;
+      var vpRect = lyricViewport.getBoundingClientRect();
+      // 把已生效的下移量扣掉，回到未下移的基线，避免「下移 → 量到更靠下 → 继续下移」的反馈。
+      var baseBottom = vpRect.bottom - controlPushPx;
+      var wantPush = Math.max(0, hintH + 16 - lyricPredictedViewportTop());
+      var roomBottom = Math.max(0, innerHeight - baseBottom - 6);
+      var push = Math.min(wantPush, roomBottom);
+      var pushChanged = Math.abs(push - controlPushPx) >= 1;
+      if (pushChanged) {
+        controlPushPx = push;
+        setRootVar('--lyric-control-push', push.toFixed(1) + 'px');
+      }
+      var top = Math.round(padTop + push - hintH - 10);
+      var stageTop = stage.getBoundingClientRect().top;
+      if (isFinite(stageTop)) top = Math.max(top, Math.round(8 - stageTop));
+      if (top === hintTopPx) {
+        if (pushChanged) sendHotBounds();
+        return;
+      }
+      hintTopPx = top;
+      lockHint.style.top = top + 'px';
+      // 胶囊挪出歌词块后，热区上沿也跟着变；只在位置真的变了才重报，避免每帧 IPC。
+      sendHotBounds();
+    }
+    function sendHotBounds() {
+      if (!window.desktopOverlay || !window.desktopOverlay.setLyricsHotBounds) return;
+      var rect = lyricViewport.getBoundingClientRect();
+      // 播放控制条挂在 lockHint 胶囊里：只有在它真正可见时才并进热区。
+      // 一直并进来（胶囊 opacity:0 时也有布局尺寸）会让解锁后的窗口在歌词上方
+      // 那块看不见的区域也吃掉鼠标，挡住桌面点击。
+      var hintRect = hintVisible && lockHint ? lockHint.getBoundingClientRect() : null;
+      var left = rect.left, top = rect.top, right = rect.right, bottom = rect.bottom;
+      if (hintRect && hintRect.width > 0) {
+        left = Math.min(left, hintRect.left);
+        top = Math.min(top, hintRect.top);
+        right = Math.max(right, hintRect.right);
+        bottom = Math.max(bottom, hintRect.bottom);
+      }
+      var padX = Math.max(26, Math.min(72, innerWidth * .038));
+      var padY = Math.max(24, Math.min(56, innerHeight * .052));
+      window.desktopOverlay.setLyricsHotBounds({
+        left:left - padX,
+        top:top - padY,
+        right:right + padX,
+        bottom:bottom + padY
+      }).catch(function(){});
+    }
+    /* 控制条/关闭按钮都属于「点击控件」，pointerdown 不能把它们当成拖拽起点，
+       否则按下按钮会先启动窗口拖动，click 就丢了。 */
+    function isControlTarget(target) {
+      if (!target) return false;
+      if (closeLyricsBtn && closeLyricsBtn.contains(target)) return true;
+      if (lyricsControls && lyricsControls.contains(target)) return true;
+      return false;
+    }
+    function sendPlaybackAction(action) {
+      if (!window.desktopOverlay || !window.desktopOverlay.sendPlaybackAction) return;
+      try {
+        Promise.resolve(window.desktopOverlay.sendPlaybackAction(action)).catch(function(){});
+      } catch (e) {}
+    }
+    /* 自定义歌词字体：主窗口是用 FontFace + dataUrl 注册在它自己的文档里的，
+     * 桌面歌词是另一个文档，拿不到那份注册。payload 在字体 id 变化时带一份
+     * dataUrl（见 04-desktop-overlay-fullscreen.js 的 includeCustomFontData），
+     * 这里补注册；否则 --lyric-font 里的 family 不存在，会静默回退到系统字体。 */
+    var loadedCustomFontIds = {};
+    function applyCustomFont(font) {
+      if (!font || !font.id || !font.family || !font.dataUrl) return;
+      var id = String(font.id);
+      if (loadedCustomFontIds[id]) return;
+      if (typeof FontFace !== 'function' || !document.fonts) return;
+      loadedCustomFontIds[id] = true;
+      try {
+        var face = new FontFace(String(font.family), 'url("' + String(font.dataUrl) + '")');
+        face.load().then(function (loaded) {
+          document.fonts.add(loaded);
+          // 到位前的字号是按回退字体量的，必须重排一次
+          layoutKey = '';
+          fitLyricText(true);
+          renderLyricStack(true);
+        }).catch(function () { delete loadedCustomFontIds[id]; });
+      } catch (e) {
+        delete loadedCustomFontIds[id];
+      }
+    }
+    function applyState(next){
+      next = next || {};
+      state = Object.assign({}, state, next);
+      state.colors = Object.assign({}, state.colors, next.colors || {});
+      applyCustomFont(next.customFont);
+      applyDesktopPlayback(next.playback);
+      applyDesktopBeatMapPayload(next);
+      var motion = Object.assign({}, next.motion || {});
+      if (motion.lyricGlow != null) state.lyricGlow = !!motion.lyricGlow;
+      if (motion.lyricGlowBeat != null) state.lyricGlowBeat = !!motion.lyricGlowBeat;
+      if (motion.lyricGlowStrength != null) state.lyricGlowStrength = motion.lyricGlowStrength;
+      if (motion.highBloom != null) state.highBloom = motion.highBloom;
+      if (motion.beatGlow != null) state.beatGlow = motion.beatGlow;
+      if (motion.beatPulse != null) state.beatPulse = motion.beatPulse;
+      if (motion.bass != null) state.bass = motion.bass;
+      var text = String(state.text || 'Mineradio').replace(/\s+/g, ' ').trim() || 'Mineradio';
+      var nextText = String(state.nextText || '').replace(/\s+/g, ' ').trim();
+      // 基准 58px 与面板读数用同一个基准（03c 的 DESKTOP_LYRICS_BASE_FONT），改动要同步
+      baseFontSize = Math.round(58 * clamp(state.size, .45, 1.55, 1));
+      state.progress = clamp(state.progress, 0, 1, 0);
+      state.progressSpan = clamp(state.progressSpan, .75, 18, 4.8);
+      state.progressReceivedAt = performance.now();
+      state.fontWeight = Math.round(clamp(state.fontWeight, 500, 900, 900) / 50) * 50;
+      state.letterSpacing = clamp(state.letterSpacing, -.04, .18, 0);
+      state.lineHeight = clamp(state.lineHeight, .86, 1.35, 1);
+      state.frameRate = normalizeFrameRate(state.frameRate);
+      state.lyricGlowStrength = clamp(state.lyricGlowStrength, 0, .85, .35);
+      state.highBloom = clamp(state.highBloom, 0, 1.45, 0);
+      state.beatGlow = clamp(state.beatGlow, 0, 1.7, 0);
+      state.beatPulse = clamp(state.beatPulse, 0, 1.4, 0);
+      state.bass = clamp(state.bass, 0, 1.2, 0);
+      state.feather = clamp(state.feather || (next && next.feather), .030, .075, .055);
+      state.lineCount = normalizeRowCount(state.lineCount == null ? 1 : state.lineCount);
+      state.lines = Array.isArray(state.lines) ? state.lines : null;
+      state.tilt = clamp(state.tilt == null ? 0 : state.tilt, -35, 35, 0);
+      state.lyricMotion = normalizeRowMotion(state.lyricMotion);
+      state.align = normalizeLyricsAlign(state.align);
+      state.displayColors = {
+        primary: normalizeLyricColor(state.colors.primary || '#f6fdff', '#f6fdff'),
+        secondary: normalizeLyricColor(state.colors.secondary || '#a8f6ff', '#a8f6ff'),
+        highlight: normalizeLyricColor(state.colors.highlight || '#fff0b8', '#fff0b8'),
+        glow: normalizeLyricColor(state.colors.glow || state.colors.secondary || '#9cffdf', '#9cffdf')
+      };
+      setRootVar('--lyric-primary', state.displayColors.primary);
+      setRootVar('--lyric-secondary', state.displayColors.secondary);
+      setRootVar('--lyric-highlight', state.displayColors.highlight);
+      setRootVar('--lyric-glow', state.displayColors.glow);
+      setRootVar('--lyric-shadow-soft', colorWithAlpha(state.displayColors.primary, .36));
+      setRootVar('--lyric-shadow-glow', colorWithAlpha(state.displayColors.primary, .28));
+      setRootVar('--lyric-shadow-hot', colorWithAlpha(state.displayColors.highlight, .28));
+      setRootVar('--lyric-font', state.fontFamily || 'Inter,"Noto Sans SC","PingFang SC","Microsoft YaHei",Arial,sans-serif');
+      setRootVar('--lyric-weight', String(state.fontWeight));
+      setRootVar('--lyric-line-height', String(state.lineHeight));
+      setRootVar('--lyric-feather', (state.feather * 100).toFixed(2) + '%');
+      setRootVar('--lyric-tilt', state.tilt.toFixed(2) + 'deg');
+      // 行间距：原来 2+12*lh（≈14px）太挤，拉开到 6+18*lh（≈24px），多行才看得清层次
+      setRootVar('--lyric-row-gap', Math.round(6 + 18 * state.lineHeight) + 'px');
+      setRootVar('--lyric-row-line-height', String(state.lineHeight));
+      document.body.classList.remove('motion-slide', 'motion-flip', 'motion-float', 'motion-none');
+      document.body.classList.add('motion-' + state.lyricMotion);
+      document.body.classList.remove('align-left', 'align-center', 'align-right');
+      document.body.classList.add('align-' + state.align);
+      if (state.align !== lastAlign) {
+        // 切对齐必须清滚动偏移：上一档（居中/左）残留的负位移会把文字推到窗口外，
+        // 右对齐的正位移锚点也会基于错误起点重新收敛 —— 表现为歌词乱跳、显示不全。
+        lastAlign = state.align;
+        scrollState.offset = 0;
+        scrollState.dir = -1;
+        scrollState.holdUntil = performance.now() + lyricScrollInitialHoldMs();
+        layoutKey = '';
+        // 律动状态也复位：live.scale/lift 从上一档的脉动值平滑收敛会让贴边文字
+        // 在切档后一 two 秒内继续晃（探针实测右档瞬态 27px），直接归零即切即稳。
+        live.scale = 1;
+        live.lift = 0;
+        // 透视距离/变换原点随对齐档变，走 0.38s 过渡会让文字块在切档后
+        // 平滑漂移数帧；临时挂 align-switch 禁掉位移过渡，两帧后恢复。
+        document.body.classList.add('align-switch');
+        setTimeout(function () { document.body.classList.remove('align-switch'); }, 60);
+      }
+      document.body.classList.toggle('show', !!state.enabled);
+      document.body.classList.toggle('paused', !state.playing);
+      document.body.classList.toggle('highlight', state.highlightFollow === true);
+      document.body.style.opacity = state.enabled ? String(clamp(state.opacity, .28, 1, .92)) : '0';
+      syncLockClasses();
+      if (!state.enabled) {
+        hideInteractionHint();
+        setPointerCapture(false);
+      }
+      if (text !== lastText) {
+        lastText = text;
+        progressText = text;
+        displayedProgress = state.progress;
+        scrollState.offset = 0;
+        scrollState.dir = -1;
+        scrollState.holdUntil = performance.now() + lyricScrollInitialHoldMs();
+        scrollState.lastAt = 0;
+        line.textContent = text;
+        line.setAttribute('data-text', text);
+        layoutKey = '';
+        replayLineAnimation();
+      }
+      if (lineNext) {
+        if (nextText !== lastNextText) {
+          lastNextText = nextText;
+          lineNext.textContent = nextText;
+          lineNext.setAttribute('data-text', nextText);
+        }
+        lineNext.style.display = nextText ? '' : 'none';
+      }
+      fitLyricText(false);
+      renderLyricStack(false);
+    }
+    function currentDisplayProgress() {
+      var target = clamp(state.progress, 0, 1, 0);
+      if (state.playing && state.progressSpan > 0) {
+        target += Math.max(0, performance.now() - (state.progressReceivedAt || performance.now())) / (state.progressSpan * 1000);
+      }
+      target = clamp(target, 0, 1, target);
+      if (progressText !== lastText) {
+        progressText = lastText;
+        displayedProgress = target;
+      }
+      var delta = target - displayedProgress;
+      if (delta < -0.018 && target > 0.035 && displayedProgress < 0.985) {
+        displayedProgress = clamp(displayedProgress + Math.max(delta * .018, -0.0028), 0, 1, displayedProgress);
+        return displayedProgress;
+      }
+      var ease = delta >= 0 ? Math.min(.30, .074 + Math.abs(delta) * .50) : Math.min(.030, .008 + Math.abs(delta) * .045);
+      displayedProgress = clamp(displayedProgress + delta * ease, 0, 1, displayedProgress);
+      return displayedProgress;
+    }
+    function currentRawProgress() {
+      var target = clamp(state.progress, 0, 1, 0);
+      if (state.playing && state.progressSpan > 0) {
+        target += Math.max(0, performance.now() - (state.progressReceivedAt || performance.now())) / (state.progressSpan * 1000);
+      }
+      return clamp(target, 0, 1, target);
+    }
+    function drawCanvasText(text, x, y, fontSize, spacing, stroke) {
+      var chars = Array.from(text || '');
+      if (!spacing || chars.length < 2) {
+        if (stroke) ctx.strokeText(text, x, y);
+        else ctx.fillText(text, x, y);
+        return;
+      }
+      var width = 0;
+      for (var i = 0; i < chars.length; i++) {
+        width += ctx.measureText(chars[i]).width;
+        if (i < chars.length - 1) width += spacing;
+      }
+      var cursor = x - width / 2;
+      ctx.textAlign = 'left';
+      for (var c = 0; c < chars.length; c++) {
+        if (stroke) ctx.strokeText(chars[c], cursor, y);
+        else ctx.fillText(chars[c], cursor, y);
+        cursor += ctx.measureText(chars[c]).width + (c < chars.length - 1 ? spacing : 0);
+      }
+      ctx.textAlign = 'center';
+    }
+    function updateMotion(now, offline) {
+      var glowStrength = state.lyricGlow ? state.lyricGlowStrength : 0;
+      var glowDrive = Math.min(1.7, Math.max(0, glowStrength / .50));
+      var cinemaBinding = state.cinema !== false;
+      var beatSource = cinemaBinding && state.lyricGlowBeat ? Math.max(state.beatGlow, state.beatPulse * .86) : 0;
+      var offlineActive = !!(offline && offline.active);
+      var offlineBeat = offline && cinemaBinding ? clamp(offline.beat, 0, 1.35, 0) : 0;
+      var offlineGlow = offline && cinemaBinding ? clamp(offline.glow, 0, 1.45, 0) : 0;
+      var offlineBass = offline && cinemaBinding ? clamp(offline.bass, 0, 1.2, 0) : 0;
+      var cameraBeat = Math.max(beatSource, offlineBeat);
+      var localBeat = state.playing && cinemaBinding ? Math.pow(Math.max(0, Math.sin(now * 2.35)), 8) * (offlineActive ? .10 : .44) : 0;
+      var bassDrive = Math.max(state.bass, offlineBass);
+      var fallbackSolar = glowStrength > 0 ? (0.18 + (.5 + .5 * Math.sin(now * 1.05)) * .16 + Math.max(bassDrive * .32, cameraBeat * .12) + cameraBeat * 1.18 + offlineGlow * .22) * glowDrive : 0;
+      var solarTarget = glowStrength > 0 ? Math.min(1.45, Math.max(state.highBloom, offlineGlow, fallbackSolar * .56 + localBeat * .18)) : localBeat * .12;
+      var beatTarget = cinemaBinding ? Math.min(1.35, Math.max(state.lyricGlowBeat ? cameraBeat : offlineBeat * .72, localBeat)) : 0;
+      live.solar += (solarTarget - live.solar) * (solarTarget > live.solar ? .36 : .10);
+      live.beat += (beatTarget - live.beat) * (beatTarget > live.beat ? .62 : .18);
+      live.bass += (bassDrive - live.bass) * .22;
+      return { glowStrength:glowStrength, glowDrive:glowDrive };
+    }
+    function applyStageMotion() {
+      var cinemaBinding = state.cinema !== false;
+      var motionBeat = cinemaBinding ? live.beat : 0;
+      var motionSolar = cinemaBinding ? live.solar : 0;
+      /* 三档统一关掉几何律动（漂浮/旋转/缩放）：这些律动围绕窗口中心，
+       * 贴边文字会被旋转半径放大成 ±25px，居中档切回来也会持续漂移
+       * （实测切回居中后 480ms 内 20~68px，用户两次反馈「到处动 / 位置漂移」）。
+       * 这里只保留 cinema 的亮度/发光律动（filter 与 --lyric-css-beat-glow）。
+       * 不要再往 transform 里加位移或缩放，除非重做宽度/滚动行程的换算。 */
+      stage.style.transform = 'translate3d(0px,0px,0)';
+      stage.style.filter = 'brightness(' + (1.04 + motionBeat * .12 + motionSolar * .05).toFixed(3) + ') saturate(' + (1.08 + motionBeat * .10).toFixed(3) + ')';
+      setRootVar('--lyric-css-beat-glow', (state.lyricGlow ? clamp(motionBeat * 8 + motionSolar * 3, 0, 12, 0) : 0).toFixed(2) + 'px');
+    }
+    function draw(nowMs){
+      if (state.enabled) {
+        var interval = frameIntervalMs();
+        if (interval > 0 && lastDrawAt && nowMs - lastDrawAt < Math.max(4, interval - 1.25)) {
+          scheduleNextDraw();
+          return;
+        }
+      }
+      var dt = lastDrawAt ? Math.min(.12, Math.max(.001, (nowMs - lastDrawAt) / 1000)) : 1 / 60;
+      lastDrawAt = nowMs;
+      var now = nowMs * .001;
+      if (state.enabled) {
+        var progress = currentDisplayProgress();
+        setRootVar('--lyric-progress', (progress * 100).toFixed(2) + '%');
+        updateStackProgress(progress);
+        var offlineMotion = tickDesktopBeatMap(currentDesktopPlaybackTime(nowMs), dt);
+        updateMotion(now, offlineMotion);
+        applyStageMotion();
+        updateLyricScroll(nowMs, progress);
+      }
+      scheduleNextDraw();
+    }
+    function scheduleNextDraw() {
+      if (!state.enabled) {
+        setTimeout(function(){ requestAnimationFrame(draw); }, 250);
+        return;
+      }
+      requestAnimationFrame(draw);
+    }
+    function normalizeFrameRate(value) {
+      var n = Number(value);
+      if (!isFinite(n) || n <= 0) return 0;
+      if (n <= 26) return 24;
+      if (n <= 45) return 30;
+      if (n <= 90) return 60;
+      return 120;
+    }
+    function frameIntervalMs() {
+      var fps = normalizeFrameRate(state.frameRate);
+      return fps > 0 ? 1000 / fps : 0;
+    }
+    function pointInRect(evt, rect, padX, padY) {
+      return evt.clientX >= rect.left - padX && evt.clientX <= rect.right + padX && evt.clientY >= rect.top - padY && evt.clientY <= rect.bottom + padY;
+    }
+    function pointInStage(evt) {
+      if (!state.enabled || !evt) return false;
+      if (dragging) return true;
+      var hintRect = lockHint ? lockHint.getBoundingClientRect() : null;
+      if (!isLocked()) {
+        var stageRect = stage.getBoundingClientRect();
+        if (pointInRect(evt, stageRect, 0, 0)) return true;
+        // 控制条现在位于歌词块正上方、可能整个落在 stage 盒子外面；
+        // 不把它并进命中区，鼠标一移到按钮上就会判成「离开」→ 胶囊消失 → 按钮点不到。
+        return !!(hintVisible && hintRect && hintRect.width > 0 && pointInRect(evt, hintRect, 12, 12));
+      }
+      var padX = Math.max(24, Math.min(68, innerWidth * .034));
+      var padY = Math.max(22, Math.min(46, innerHeight * .045));
+      var lyricRect = lyricViewport.getBoundingClientRect();
+      if (pointInRect(evt, lyricRect, padX, padY)) return true;
+      return !!(hintRect && pointInRect(evt, hintRect, 10, 10));
+    }
+    function setHintVisible(visible) {
+      var nextVisible = !!visible;
+      var changed = nextVisible !== hintVisible;
+      hintVisible = nextVisible;
+      if (hintVisible) positionLyricControlBar();
+      stage.classList.toggle('hint-visible', hintVisible);
+      setPointerCapture(!isLocked() && (hintVisible || dragging) && hoverInside);
+      /* 热区跟着胶囊一起变：显示时并进热区（否则按钮点不到），隐藏时摘掉
+         （否则鼠标在不可见区域也会被窗口捕获）。胶囊有 0.16s 位移/缩放过渡，
+         过渡结束再补报一次，避免上报到过渡中间的偏小矩形。 */
+      if (changed) {
+        sendHotBounds();
+        if (hintBoundsTimer) clearTimeout(hintBoundsTimer);
+        hintBoundsTimer = setTimeout(function () { hintBoundsTimer = 0; sendHotBounds(); }, 190);
+      }
+    }
+    function hideInteractionHint() {
+      hoverInside = false;
+      lastPointerEvent = null;
+      if (hintTimer) {
+        clearTimeout(hintTimer);
+        hintTimer = 0;
+      }
+      setHintVisible(false);
+      stage.classList.remove('hover');
+    }
+    function scheduleInteractionHint() {
+      if (hintVisible || hintTimer) return;
+      hintTimer = setTimeout(function(){
+        hintTimer = 0;
+        if (!hoverInside || !lastPointerEvent || !pointInStage(lastPointerEvent)) return;
+        setHintVisible(true);
+      }, 1500);
+    }
+    function updateHover(evt) {
+      var inside = !!state.enabled && pointInStage(evt);
+      hoverInside = inside;
+      lastPointerEvent = evt || lastPointerEvent;
+      stage.classList.toggle('hover', inside || dragging);
+      if (isLocked()) {
+        if (inside || dragging) {
+          scheduleInteractionHint();
+        } else {
+          hideInteractionHint();
+        }
+        setPointerCapture(false);
+        return inside;
+      }
+      if (inside || dragging) {
+        scheduleInteractionHint();
+      } else {
+        hideInteractionHint();
+      }
+      setPointerCapture(inside || dragging);
+      return inside;
+    }
+    function setLocked(locked) {
+      state.clickThrough = !!locked;
+      syncLockClasses();
+      if (window.desktopOverlay && window.desktopOverlay.setLyricsLockState) {
+        window.desktopOverlay.setLyricsLockState(!!locked).catch(function(){});
+      }
+    }
+    function moveDrag(evt) {
+      if (dragging && !isLocked() && window.desktopOverlay && window.desktopOverlay.moveLyricsBy) {
+        var dx = evt.screenX - dragLast.x;
+        var dy = evt.screenY - dragLast.y;
+        dragLast.x = evt.screenX;
+        dragLast.y = evt.screenY;
+        if (dx || dy) {
+          dragMovedAt = performance.now();
+          window.desktopOverlay.moveLyricsBy(dx, dy).catch(function(){});
+        }
+      }
+    }
+    function endDrag(evt) {
+      if (!dragging) return;
+      if (evt && dragPointerId != null && evt.pointerId != null && evt.pointerId !== dragPointerId) return;
+      try {
+        if (dragPointerId != null && stage.releasePointerCapture && stage.hasPointerCapture && stage.hasPointerCapture(dragPointerId)) {
+          stage.releasePointerCapture(dragPointerId);
+        }
+      } catch (e) {}
+      dragging = false;
+      dragPointerId = null;
+      setPointerCapture(false);
+    }
+    /* buttons=0 通常意味着「在窗口外松手了」，但窗口被拖动（setBounds）之后
+     * Chromium 会补发一串 buttons=0 的合成 move。刚挪过窗口的这段时间里不能判松手，
+     * 否则一次拖动只走一步就被打断（用户看到的「拖一下就断」）。 */
+    function shouldCancelDrag(evt, nowMs) {
+      if (!dragging) return false;
+      if (!evt || evt.buttons == null) return false;
+      if ((evt.buttons & 1) !== 0) return false;
+      return (nowMs - dragMovedAt) > 260;
+    }
+    window.addEventListener('pointermove', function(evt){
+      if (shouldCancelDrag(evt, performance.now())) {
+        endDrag(evt);
+        updateHover(evt);
+        return;
+      }
+      updateHover(evt);
+      moveDrag(evt);
+    });
+    window.addEventListener('mousemove', function(evt){
+      if (!dragging) updateHover(evt);
+    });
+    window.addEventListener('pointerleave', function(){
+      if (dragging) {
+        setPointerCapture(true);
+        return;
+      }
+      hideInteractionHint();
+    });
+    window.addEventListener('mouseleave', function(){
+      if (!dragging) hideInteractionHint();
+    });
+    window.addEventListener('pointerdown', function(evt){
+      if (!pointInStage(evt)) return;
+      if (isControlTarget(evt.target)) return;
+      if (evt.button === 1) {
+        evt.preventDefault();
+        hideInteractionHint();
+        return;
+      }
+      if (isLocked()) {
+        hideInteractionHint();
+        setPointerCapture(false);
+        return;
+      }
+      if (evt.button === 0 && !isLocked()) {
+        dragging = true;
+        dragPointerId = evt.pointerId;
+        dragLast.x = evt.screenX;
+        dragLast.y = evt.screenY;
+        dragMovedAt = performance.now();
+        setPointerCapture(true);
+        try {
+          if (stage.setPointerCapture) stage.setPointerCapture(evt.pointerId);
+        } catch (e) {}
+        evt.preventDefault();
+      }
+    });
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
+    window.addEventListener('blur', function(){
+      endDrag({ pointerId:dragPointerId });
+      hideInteractionHint();
+    });
+    stage.addEventListener('lostpointercapture', endDrag);
+    window.addEventListener('auxclick', function(evt){
+      if (evt.button === 1 && pointInStage(evt)) evt.preventDefault();
+    });
+    if (closeLyricsBtn) {
+      closeLyricsBtn.addEventListener('click', function(evt){
+        evt.preventDefault();
+        evt.stopPropagation();
+        state.enabled = false;
+        document.body.classList.remove('show');
+        setPointerCapture(false);
+        if (window.desktopOverlay && window.desktopOverlay.closeLyrics) {
+          window.desktopOverlay.closeLyrics().catch(function(){});
+        }
+      });
+    }
+    if (lyricsControls) {
+      lyricsControls.addEventListener('click', function(evt){
+        var btn = evt.target && evt.target.closest
+          ? evt.target.closest('button[data-playback-action]') : null;
+        if (!btn || !lyricsControls.contains(btn)) return;
+        evt.preventDefault();
+        evt.stopPropagation();
+        sendPlaybackAction(btn.getAttribute('data-playback-action'));
+      });
+    }
+    window.__mineradioDesktopLyricsApplyState = applyState;
+    window.__mineradioDesktopLyricsSendPlaybackAction = sendPlaybackAction;
+    window.addEventListener('message', function(event){
+      var data = event && event.data;
+      if (!data || data.type !== 'mineradio-desktop-lyrics-state') return;
+      applyState(data.payload || {});
+    });
+    window.addEventListener('resize', resize);
+    resize();
+    if (window.desktopOverlay && window.desktopOverlay.onLyricsState) {
+      window.desktopOverlay.onLyricsState(applyState);
+    }
+    requestAnimationFrame(draw);
+  </script>
+</body>
+</html>
+

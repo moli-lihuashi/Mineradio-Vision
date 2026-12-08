@@ -1,0 +1,842 @@
+/* ===== Wallpaper Engine ===== */
+/* 注意：本层不能用 isolation / contain:paint / clip-path —— 这些都会把整层
+   隔进独立合成面，backdrop-filter 的背景回读就读不到它，玻璃折射区全黑。
+   圆角交给 border-radius + overflow:hidden；contain 只保留 layout。 */
+#wallpaper-engine-layer{position:fixed;inset:0;z-index:0;overflow:hidden;border-radius:0;background:#000;opacity:0;visibility:hidden;pointer-events:none;transition:opacity 420ms cubic-bezier(.16,1,.3,1),visibility 0s linear 420ms;contain:layout}
+#wallpaper-engine-layer.ready{opacity:1;visibility:visible;transition-delay:0s}
+body.wallpaper-engine-dwm-active #wallpaper-engine-layer{opacity:0!important;visibility:hidden!important;transition:none!important}
+#wallpaper-engine-glass-sampler{position:fixed;z-index:0;left:0;top:0;width:1px;height:1px;overflow:hidden;border-radius:0;clip-path:inset(0 round var(--wallpaper-engine-glass-radius,0px));opacity:0;visibility:hidden;pointer-events:none;background:transparent;contain:strict}
+#wallpaper-engine-glass-sampler-video{position:absolute;left:0;top:0;display:block;width:100vw;height:100vh;object-fit:fill;opacity:1;pointer-events:none;background:transparent}
+body.wallpaper-engine-dwm-active.wallpaper-engine-glass-sampler-ready #wallpaper-engine-glass-sampler.bar-visible{opacity:1;visibility:visible}
+#wallpaper-engine-image,#wallpaper-engine-video,#wallpaper-engine-freeze{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;object-fit:cover;object-position:center;opacity:0;transition:opacity 300ms ease;pointer-events:none;background:#000}
+/* 媒体视频的玻璃镜像：backdrop-filter 的背景回读读不到 <video> 的帧（视频层
+   被合成器跳过，Chromium 已知限制，叠加层开关也救不了），把每帧画进同位
+   canvas 供玻璃采样 —— canvas 是普通合成纹理，回读正常。绘制逻辑在
+   02-wallpaper-engine-fns.js 的 wallpaperEngineGlassMirror* 三个函数里。 */
+/* 玻璃镜像 canvas：挂在 body 层（不在壁纸层内），位置与壁纸层重合。
+   显示开关用 body.wallpaper-engine-video-ready（由 wallpaperEngineLayerReady/Stop 维护），
+   不带 clip-path（会被 backdrop-filter 回读跳过）。 */
+#wallpaper-engine-glass-mirror{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;background:transparent;opacity:0;transition:opacity 300ms ease;display:none}
+body.wallpaper-engine-video-ready #wallpaper-engine-glass-mirror{display:block;opacity:1}
+/* 镜像挂在 body 层后必须自己带窗口圆角，否则满屏直角会盖住壁纸层的圆角
+   （2026-11-13 用户实测：用了 WE 壁纸后播放器四周变方）。
+   与下方 #wallpaper-engine-layer 完全同一套：desktop-shell 34px，
+   最大化 / 全屏 / 壁纸模式 / html:fullscreen 归零。
+   用 border-radius 裁剪替换元素，不用 clip-path（会被 backdrop-filter 回读跳过）。 */
+body.desktop-shell #wallpaper-engine-glass-mirror{border-radius:34px}
+body.desktop-shell.desktop-maximized #wallpaper-engine-glass-mirror,
+body.desktop-shell.desktop-fullscreen #wallpaper-engine-glass-mirror,
+body.desktop-shell.desktop-wallpaper-mode #wallpaper-engine-glass-mirror,
+html:fullscreen body.desktop-shell #wallpaper-engine-glass-mirror{border-radius:0!important}
+#wallpaper-engine-image,#wallpaper-engine-video{z-index:1}
+#wallpaper-engine-freeze{z-index:2;object-fit:fill;visibility:hidden;transition:opacity 160ms cubic-bezier(.2,.8,.2,1),visibility 0s linear 160ms}
+#wallpaper-engine-layer.freeze-ready #wallpaper-engine-freeze{opacity:1;visibility:visible;transition-delay:0s}
+#wallpaper-engine-layer.image-ready #wallpaper-engine-image,#wallpaper-engine-layer.video-ready #wallpaper-engine-video{opacity:1}
+#wallpaper-engine-layer.engine-ready #wallpaper-engine-video{inset:0;width:100%;height:100%;object-fit:fill}
+body.desktop-shell #wallpaper-engine-layer,body.desktop-shell #wallpaper-engine-image,body.desktop-shell #wallpaper-engine-video,body.desktop-shell #wallpaper-engine-freeze{border-radius:34px}
+body.desktop-shell.desktop-maximized #wallpaper-engine-layer,body.desktop-shell.desktop-maximized #wallpaper-engine-image,body.desktop-shell.desktop-maximized #wallpaper-engine-video,body.desktop-shell.desktop-maximized #wallpaper-engine-freeze,body.desktop-shell.desktop-fullscreen #wallpaper-engine-layer,body.desktop-shell.desktop-fullscreen #wallpaper-engine-image,body.desktop-shell.desktop-fullscreen #wallpaper-engine-video,body.desktop-shell.desktop-fullscreen #wallpaper-engine-freeze,body.desktop-shell.desktop-wallpaper-mode #wallpaper-engine-layer,body.desktop-shell.desktop-wallpaper-mode #wallpaper-engine-image,body.desktop-shell.desktop-wallpaper-mode #wallpaper-engine-video,body.desktop-shell.desktop-wallpaper-mode #wallpaper-engine-freeze,html:fullscreen body.desktop-shell #wallpaper-engine-layer,html:fullscreen body.desktop-shell #wallpaper-engine-image,html:fullscreen body.desktop-shell #wallpaper-engine-video,html:fullscreen body.desktop-shell #wallpaper-engine-freeze{border-radius:0!important;clip-path:none!important}
+body.wallpaper-engine-active #custom-bg,body.wallpaper-engine-active #album-bg,body.wallpaper-engine-active #album-bg-next{opacity:0!important}
+.wallpaper-engine-row{border-color:rgba(97,185,255,.13);background:linear-gradient(135deg,rgba(65,142,255,.075),rgba(255,255,255,.022))}
+.wallpaper-engine-mark{width:42px;height:32px;border-radius:12px;display:grid;place-items:center;color:rgba(239,249,255,.96);font:800 11px/1 "JetBrains Mono",monospace;letter-spacing:.7px;border:1px solid rgba(121,201,255,.24);background:radial-gradient(circle at 30% 20%,rgba(255,255,255,.26),transparent 30%),linear-gradient(145deg,rgba(41,147,255,.62),rgba(56,76,138,.34));box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 8px 22px rgba(19,97,171,.18)}
+.wallpaper-engine-actions{display:grid;grid-template-columns:minmax(74px,1fr) minmax(82px,1fr);gap:5px;width:clamp(172px,39vw,224px)}
+.wallpaper-engine-actions .fx-mini-btn{min-width:0;height:28px;padding:0 7px;border-radius:9px;font-size:10.5px;white-space:nowrap}
+.wallpaper-engine-actions .fx-mini-btn:disabled{opacity:.34;cursor:default}
+.wallpaper-engine-library-modal{position:relative;width:min(1120px,94vw);max-width:none;height:min(820px,88vh);padding:22px;display:flex;flex-direction:column;text-align:left;overflow:hidden;border-radius:24px;background:radial-gradient(circle at 12% -12%,rgba(74,164,255,.13),transparent 34%),linear-gradient(180deg,rgba(17,20,27,.985),rgba(8,9,13,.97));border-color:rgba(119,198,255,.18)}
+.wallpaper-engine-library-head{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;flex:0 0 auto}
+.wallpaper-engine-library-head h2{margin:4px 0 5px;font-size:20px;font-weight:760;color:rgba(255,255,255,.96)}
+.wallpaper-engine-library-head p{margin:0;max-width:780px;color:rgba(255,255,255,.48);font-size:12px;line-height:1.6}
+.wallpaper-engine-kicker{color:rgba(114,199,255,.76);font:700 9px/1.2 "JetBrains Mono",monospace;letter-spacing:1.45px}
+.wallpaper-engine-close{width:34px;height:34px;flex:0 0 auto;border:1px solid rgba(255,255,255,.13);border-radius:50%;background:rgba(255,255,255,.035);color:rgba(255,255,255,.74);font-size:21px;line-height:30px;cursor:pointer}
+.wallpaper-engine-close:hover{background:rgba(255,255,255,.09);color:#fff}
+.wallpaper-engine-toolbar{display:grid;grid-template-columns:minmax(180px,1fr) auto auto auto auto;gap:8px;align-items:center;margin-top:18px;flex:0 0 auto}
+#wallpaper-engine-search{height:34px;min-width:0;padding:0 12px;border-radius:11px;border:1px solid rgba(255,255,255,.11);outline:none;color:rgba(255,255,255,.88);background:rgba(255,255,255,.045)}
+#wallpaper-engine-search:focus{border-color:rgba(113,199,255,.42);box-shadow:0 0 0 3px rgba(72,166,255,.08)}
+.wallpaper-engine-toolbar .fx-mini-btn{height:34px;padding:0 12px;white-space:nowrap}
+.wallpaper-engine-library-status{margin:11px 1px 8px;color:rgba(255,255,255,.5);font-size:11px;flex:0 0 auto}
+.wallpaper-engine-library-status.loading::before{content:'';display:inline-block;width:8px;height:8px;margin-right:7px;border-radius:50%;border:1px solid rgba(124,207,255,.28);border-top-color:rgba(124,207,255,.95);animation:wallpaper-engine-spin .7s linear infinite}
+@keyframes wallpaper-engine-spin{to{transform:rotate(360deg)}}
+.wallpaper-engine-manual-roots{display:flex;gap:6px;flex-wrap:wrap;min-height:0;margin-bottom:8px;flex:0 0 auto}
+.wallpaper-engine-root-chip{display:inline-flex;align-items:center;gap:6px;max-width:240px;height:24px;padding:0 5px 0 9px;border-radius:999px;border:1px solid rgba(117,198,255,.13);background:rgba(69,143,213,.07);color:rgba(215,239,255,.58);font-size:10px}
+.wallpaper-engine-root-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wallpaper-engine-root-chip button{width:18px;height:18px;border:0;border-radius:50%;background:transparent;color:rgba(255,255,255,.48);cursor:pointer}
+.wallpaper-engine-root-chip button:hover{color:#fff;background:rgba(255,255,255,.08)}
+.wallpaper-engine-grid{min-height:0;flex:1 1 auto;overflow:auto;display:flex;flex-wrap:wrap;align-content:start;gap:13px;padding:2px 5px 10px 1px;overscroll-behavior:contain}
+.wallpaper-engine-empty{flex:1 0 100%;min-height:210px;display:grid;place-items:center;text-align:center;color:rgba(255,255,255,.38);font-size:12px}
+.wallpaper-engine-load-more{flex:1 0 100%;min-height:42px;border:1px solid rgba(255,255,255,.12);border-radius:13px;color:rgba(255,255,255,.72);background:rgba(255,255,255,.055);cursor:pointer;transition:border-color .2s ease,background .2s ease,color .2s ease}
+.wallpaper-engine-load-more:hover,.wallpaper-engine-load-more:focus-visible{color:#fff;border-color:rgba(122,204,255,.38);background:rgba(122,204,255,.10)}
+.wallpaper-engine-card{position:relative;flex:0 0 calc((100% - 39px) / 4);aspect-ratio:16/9;overflow:hidden;border-radius:16px;border:1px solid rgba(255,255,255,.10);background:linear-gradient(145deg,rgba(31,43,58,.92),rgba(7,9,13,.98));cursor:pointer;transition:border-color .2s ease,transform .2s ease,box-shadow .2s ease}
+.wallpaper-engine-card:hover{transform:translateY(-2px);border-color:rgba(122,204,255,.34);box-shadow:0 16px 34px rgba(0,0,0,.30)}
+.wallpaper-engine-card.active{border-color:rgba(132,211,255,.66);box-shadow:0 0 0 1px rgba(132,211,255,.18),0 14px 34px rgba(14,92,159,.24)}
+.wallpaper-engine-card.favorite{border-color:rgba(255,215,104,.28)}
+.wallpaper-engine-card-preview,.wallpaper-engine-card-placeholder{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:linear-gradient(145deg,#172132,#07090d)}
+.wallpaper-engine-card-preview{opacity:0;transition:opacity .28s ease,transform .28s ease}
+.wallpaper-engine-card-preview.loaded{opacity:1}
+.wallpaper-engine-card:hover .wallpaper-engine-card-preview{transform:scale(1.025)}
+.wallpaper-engine-card-meta{position:absolute;inset:auto 0 0;z-index:2;padding:28px 10px 9px;background:linear-gradient(transparent,rgba(0,0,0,.90));color:rgba(255,255,255,.95);font-size:11px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wallpaper-engine-card-meta small{display:block;margin-top:3px;color:rgba(255,255,255,.55);font-size:9px;font-weight:500}
+.wallpaper-engine-card-star,.wallpaper-engine-card-settings,.wallpaper-engine-card-hide{position:absolute;top:7px;z-index:3;width:27px;height:27px;border:1px solid rgba(255,255,255,.16);border-radius:50%;background:rgba(4,6,9,.72);color:rgba(255,255,255,.72);cursor:pointer;font-size:13px;display:grid;place-items:center;transition:background .2s ease,color .2s ease,border-color .2s ease}
+.wallpaper-engine-card-star{right:7px}
+.wallpaper-engine-card-settings{right:40px}
+.wallpaper-engine-card-hide{right:73px}
+.wallpaper-engine-card-star:hover,.wallpaper-engine-card-settings:hover,.wallpaper-engine-card-hide:hover{background:rgba(255,255,255,.10);color:#fff;border-color:rgba(255,255,255,.28)}
+.wallpaper-engine-card-star.active{color:#ffd76a;border-color:rgba(255,215,104,.38);background:rgba(255,215,104,.12)}
+.wallpaper-engine-details-drawer{position:absolute;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.72);opacity:0;visibility:hidden;transition:opacity .28s ease,visibility 0s linear .28s}
+.wallpaper-engine-details-drawer.show{opacity:1;visibility:visible;transition-delay:0s}
+.wallpaper-engine-details-panel{width:min(520px,88vw);max-height:min(620px,82vh);padding:22px;border-radius:20px;background:rgba(14,17,24,.98);border:1px solid rgba(122,204,255,.22);box-shadow:0 28px 72px rgba(0,0,0,.44);display:flex;flex-direction:column;gap:14px;overflow-y:auto;overscroll-behavior:contain}
+.wallpaper-engine-details-drawer.show .wallpaper-engine-details-panel{transform:none}
+.wallpaper-engine-details-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.wallpaper-engine-details-head h3{margin:2px 0 0;font-size:18px;font-weight:740;color:rgba(255,255,255,.94)}
+.wallpaper-engine-details-summary{color:rgba(255,255,255,.56);font-size:12px;line-height:1.55;margin:0}
+.wallpaper-engine-details-properties{display:grid;gap:8px}
+.wallpaper-engine-details-empty{color:rgba(255,255,255,.34);font-size:11px;padding:12px 0;text-align:center}
+.wallpaper-engine-details-actions{display:flex;gap:8px;flex-wrap:wrap}
+.wallpaper-engine-details-actions .fx-mini-btn{height:30px;padding:0 12px;font-size:10.5px}
+.wallpaper-engine-details-actions .fx-mini-btn:disabled{opacity:.34;cursor:default}
+.wallpaper-engine-details-note{color:rgba(255,255,255,.34);font-size:10px;margin-top:4px;line-height:1.5}
+@media (max-width:760px){.wallpaper-engine-library-modal{width:96vw;height:92vh;padding:16px}.wallpaper-engine-toolbar{grid-template-columns:1fr 1fr}.wallpaper-engine-card{flex:0 0 calc((100% - 13px) / 2)}}
+@media (prefers-reduced-motion:reduce){.wallpaper-engine-details-drawer,.wallpaper-engine-details-panel,.wallpaper-engine-card,.wallpaper-engine-card-preview,.wallpaper-engine-library-status.loading::before{animation-duration:1.4s}}
+/* ===== Login Easter Egg ===== */
+.login-easter-egg-gate{display:none}
+#login-modal.login-easter-egg-locked .dual-login-modal{width:min(560px,calc(100vw - 44px));min-width:min(560px,calc(100vw - 44px));min-height:min(520px,calc(100vh - 42px));overflow:hidden;background:radial-gradient(circle at 50% 37%,rgba(255,255,255,.07),transparent 28%),radial-gradient(circle at 76% 68%,rgba(var(--fc-accent-rgb),.055),transparent 34%),rgba(5,6,9,.48)}
+#login-modal.login-easter-egg-locked #login-node-graph,#login-modal.login-easter-egg-locked #login-auth-drawer,#login-modal.login-easter-egg-locked .login-reset-all-btn{display:none!important}
+#login-modal.login-easter-egg-locked .login-easter-egg-gate{position:relative;display:flex;min-height:452px;align-items:center;justify-content:center;flex-direction:column;padding:18px 28px 8px;text-align:center;isolation:isolate}
+.login-easter-egg-gate::before{content:'';position:absolute;inset:46px 58px 34px;z-index:-1;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.035),transparent 64%);filter:blur(24px);opacity:.9;pointer-events:none}
+.login-easter-eye-trigger{position:relative;width:174px;height:174px;display:grid;place-items:center;padding:0;border:1px solid rgba(255,255,255,.10);border-radius:50%;color:#fff;background:radial-gradient(circle at 42% 34%,rgba(255,255,255,.075),rgba(255,255,255,.018) 52%,transparent 76%);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 24px 56px rgba(0,0,0,.3);cursor:pointer;outline:none;transition:width .9s cubic-bezier(.16,1,.3,1),height .9s cubic-bezier(.16,1,.3,1),transform .9s cubic-bezier(.16,1,.3,1),opacity .55s ease,border-color .22s ease}
+.login-easter-eye-trigger::after{content:'';position:absolute;inset:-1px;border-radius:inherit;border:1px solid transparent;background:linear-gradient(145deg,rgba(255,255,255,.14),transparent 38%,rgba(255,255,255,.035)) border-box;-webkit-mask:linear-gradient(#000 0 0) padding-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}
+.login-easter-eye-trigger:hover,.login-easter-eye-trigger:focus-visible{border-color:rgba(255,255,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 26px 64px rgba(0,0,0,.34),0 0 34px rgba(255,255,255,.04)}
+.login-easter-eye-trigger.tap-feedback{animation:login-easter-eye-tap .48s cubic-bezier(.36,.07,.19,.97)}
+@keyframes login-easter-eye-tap{0%,100%{transform:translate3d(0,0,0) rotate(0)}18%{transform:translate3d(-5px,1px,0) rotate(-2deg)}38%{transform:translate3d(6px,-1px,0) rotate(2.4deg)}58%{transform:translate3d(-4px,0,0) rotate(-1.5deg)}78%{transform:translate3d(2px,0,0) rotate(.8deg)}}
+.login-easter-hint{min-height:20px;margin-top:18px;color:rgba(255,255,255,.44);font-size:11px;letter-spacing:.16em;transition:opacity .35s ease,transform .35s ease}
+.login-easter-egg-wish{position:absolute;left:50%;top:202px;width:min(390px,calc(100% - 58px));opacity:0;filter:blur(18px);transform:translate(-50%,24px) scale(.95);pointer-events:none;transition:opacity 1.35s ease,filter 1.5s cubic-bezier(.16,1,.3,1),transform 1.35s cubic-bezier(.16,1,.3,1)}
+.login-easter-egg-wish h1{margin:0 0 28px;color:rgba(255,255,255,.96);font-family:SimHei,'Microsoft YaHei',sans-serif;font-size:clamp(42px,6vw,58px);font-weight:900;line-height:1;letter-spacing:.16em;text-indent:.16em;text-shadow:0 12px 38px rgba(0,0,0,.34)}
+.login-easter-egg-gate.is-revealed .login-easter-eye-trigger{width:86px;height:86px;transform:translateY(-146px) scale(.82);border-color:rgba(255,255,255,.06);opacity:.64}
+.login-easter-egg-gate.is-revealed .login-easter-eye-trigger .login-easter-eyes{transform:scale(.52)}
+.login-easter-egg-gate.is-revealed .login-easter-hint{opacity:0;transform:translateY(-16px)}
+.login-easter-egg-gate.is-revealed .login-easter-egg-wish{opacity:1;filter:blur(0);transform:translate(-50%,0) scale(1);pointer-events:auto}
+.login-easter-input-shell{position:relative;width:100%}
+.login-easter-cells{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;pointer-events:none}
+.login-easter-cell{height:68px;display:grid;place-items:center;border:1px solid rgba(255,255,255,.11);border-radius:20px;background:rgba(255,255,255,.035);color:rgba(255,255,255,.94);box-shadow:inset 0 1px 0 rgba(255,255,255,.055),0 12px 28px rgba(0,0,0,.16);font-family:SimHei,'Microsoft YaHei',sans-serif;font-size:28px;font-weight:800;transition:border-color .22s ease,background .22s ease,transform .22s ease,color .22s ease}
+.login-easter-cell.filled{border-color:rgba(255,255,255,.25);background:rgba(255,255,255,.07);transform:translateY(-2px)}
+.login-easter-cell.fixed{color:rgba(255,226,170,.96);border-color:rgba(244,210,138,.32);background:rgba(244,210,138,.07)}
+.login-easter-input{position:absolute;inset:0;z-index:2;width:100%;height:100%;padding:0;border:0;outline:0;background:transparent;color:transparent;caret-color:transparent;opacity:1;font-size:24px;cursor:text;pointer-events:auto;touch-action:manipulation}
+.login-easter-status{min-height:22px;margin-top:18px;color:rgba(255,255,255,.38);font-size:11px;letter-spacing:.1em}
+.login-easter-status[data-mode='error']{color:rgba(255,153,153,.82)}
+.login-easter-status[data-mode='hint']{color:rgba(255,226,170,.82)}
+.login-easter-status[data-mode='success']{color:rgba(185,255,221,.88)}
+.login-easter-egg-wish.error-shake{animation:login-easter-error-shake .46s cubic-bezier(.36,.07,.19,.97)}
+@keyframes login-easter-error-shake{0%,100%{margin-left:0}18%{margin-left:-8px}38%{margin-left:7px}58%{margin-left:-5px}78%{margin-left:3px}}
+#login-modal.login-easter-egg-unlocking .login-easter-egg-wish{opacity:0;filter:blur(12px);transform:translate(-50%,-12px) scale(1.02)}
+#login-modal.login-easter-egg-unlocking .login-easter-eye-trigger{opacity:0;transform:translateY(-146px) scale(.62)}
+.login-easter-unlock-cinematic{position:fixed;inset:0;z-index:100000;display:none;place-items:center;overflow:hidden;background:rgba(0,0,0,0);opacity:1;cursor:pointer;outline:none;user-select:none;-webkit-user-select:none;transition:background 2.2s cubic-bezier(.22,.61,.36,1),opacity 1.2s ease}
+.login-easter-unlock-cinematic.is-mounted{display:grid;pointer-events:none}
+.login-easter-unlock-cinematic.is-extracting{background:rgba(0,0,0,.985)}
+.login-easter-unlock-cinematic.is-ready{pointer-events:auto}
+.login-easter-unlock-phrase{display:flex;align-items:center;justify-content:center;gap:.06em;color:#fff;font-family:SimSun,SimHei,monospace;font-size:clamp(72px,9.4vw,132px);font-weight:900;line-height:1;letter-spacing:0;text-indent:0;filter:drop-shadow(6px 6px 0 #050505);-webkit-font-smoothing:none;font-smooth:never;text-rendering:geometricPrecision;transition:filter 1.1s ease,letter-spacing 1.1s cubic-bezier(.16,1,.3,1),transform 1.1s cubic-bezier(.16,1,.3,1)}
+.login-easter-unlock-phrase span{width:1em;height:1em;display:grid;place-items:center;opacity:0;filter:blur(5px);transform:translate3d(var(--extract-x,0),var(--extract-y,0),0) scale(.42);transform-origin:50% 50%;transition:transform 1.35s cubic-bezier(.16,1,.3,1),opacity .44s ease,filter 1.05s ease;will-change:transform,opacity,filter}
+.login-easter-unlock-cinematic.is-positioned .login-easter-unlock-phrase span{opacity:1}
+.login-easter-unlock-cinematic.is-extracting .login-easter-unlock-phrase span{filter:blur(0);transform:translate3d(0,0,0) scale(1)}
+.login-easter-unlock-cinematic.is-extracting .login-easter-unlock-phrase span:nth-child(2){transition-delay:.08s}
+.login-easter-unlock-cinematic.is-extracting .login-easter-unlock-phrase span:nth-child(3){transition-delay:.16s}
+.login-easter-unlock-cinematic.is-extracting .login-easter-unlock-phrase span:nth-child(4){transition-delay:.24s}
+.login-easter-unlock-cinematic.is-ready .login-easter-unlock-phrase span{animation:login-easter-world-float var(--float-duration,4s) var(--float-delay,0s) ease-in-out infinite alternate;will-change:transform}
+@keyframes login-easter-world-float{0%{transform:translate3d(0,calc(0px - var(--float-distance,10px)),0) scale(.992)}48%{transform:translate3d(0,2px,0) scale(1.012)}100%{transform:translate3d(0,var(--float-distance,10px),0) scale(.998)}}
+.login-easter-unlock-cinematic.is-dismissing{opacity:0;pointer-events:none}
+.login-easter-unlock-cinematic.is-dismissing .login-easter-unlock-phrase{filter:blur(10px) drop-shadow(0 0 34px rgba(255,255,255,.08));letter-spacing:.24em;transform:scale(1.08)}
+.login-easter-achievement{position:fixed;z-index:100010;top:34px;right:38px;width:min(326px,calc(100vw - 76px));min-height:68px;display:grid;grid-template-columns:44px minmax(0,1fr);align-items:center;gap:11px;padding:9px 14px 9px 9px;border:3px solid #070707;border-radius:0;background:repeating-linear-gradient(0deg,rgba(255,255,255,.025) 0 2px,transparent 2px 5px),linear-gradient(90deg,#1b1b1b,#101010 72%,#181818);box-shadow:0 0 0 2px #b7b7b7,0 0 0 4px #303030,0 0 0 6px #050505,inset 0 0 0 2px #2e2e2e,inset 0 0 0 4px #090909,6px 7px 0 rgba(0,0,0,.4),0 16px 28px rgba(0,0,0,.5);opacity:0;visibility:hidden;transform:translate3d(calc(100% + 46px),0,0) scale(.97);transition:transform .68s cubic-bezier(.16,1,.3,1),opacity .34s ease,visibility 0s linear .7s;pointer-events:none;image-rendering:pixelated}
+.login-easter-achievement::before{content:'';position:absolute;inset:4px;z-index:0;border:1px solid rgba(255,255,255,.13);box-shadow:inset 2px 2px 0 rgba(255,255,255,.05),inset -2px -2px 0 rgba(0,0,0,.72);pointer-events:none}
+.login-easter-achievement.show{opacity:1;visibility:visible;transform:translate3d(0,0,0) scale(1);transition-delay:0s}
+.login-easter-achievement-icon{position:relative;z-index:1;width:40px;height:40px;display:grid;place-items:center;border:3px solid #050505;background:repeating-linear-gradient(0deg,rgba(255,255,255,.025) 0 4px,transparent 4px 8px),#121212;box-shadow:0 0 0 2px #9d9d9d,0 0 0 3px #151515,inset 0 0 0 2px #292929,2px 2px 0 #000;image-rendering:pixelated}
+.login-easter-achievement-pixel-eyes{display:flex;align-items:center;justify-content:center;gap:4px;width:31px;height:24px;filter:drop-shadow(2px 2px 0 #000)}
+.login-easter-achievement-pixel-eye{display:block;flex:0 0 auto;background-repeat:no-repeat;image-rendering:pixelated}
+.login-easter-achievement-pixel-eye.pixel-eye-big{width:14px;height:19px;background-image:linear-gradient(#fff 0 0),linear-gradient(#fff 0 0),linear-gradient(#fff 0 0),linear-gradient(#cfcfcf 0 0);background-size:8px 3px,14px 13px,8px 3px,3px 3px;background-position:3px 0,0 3px,3px 16px,0 13px}
+.login-easter-achievement-pixel-eye.pixel-eye-small{width:10px;height:15px;margin-top:4px;background-image:linear-gradient(#fff 0 0),linear-gradient(#fff 0 0),linear-gradient(#fff 0 0),linear-gradient(#cfcfcf 0 0);background-size:6px 3px,10px 9px,6px 3px,3px 3px;background-position:2px 0,0 3px,2px 12px,0 9px}
+.login-easter-achievement-copy{position:relative;z-index:1;min-width:0;display:grid;gap:4px;text-align:left;text-shadow:2px 0 0 #000,-2px 0 0 #000,0 2px 0 #000,0 -2px 0 #000,3px 3px 0 #000;-webkit-font-smoothing:none;font-smooth:never;text-rendering:geometricPrecision}
+.login-easter-achievement-copy small{color:#ffd85a;font-family:SimSun,'Microsoft YaHei',monospace;font-size:12px;font-weight:900;line-height:1;letter-spacing:.12em}
+.login-easter-achievement-copy b{overflow:hidden;color:#fff;font-family:SimSun,SimHei,'Microsoft YaHei',monospace;font-size:17px;font-weight:900;line-height:1.1;letter-spacing:.1em;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:620px),(max-height:620px){#login-modal.login-easter-egg-locked .dual-login-modal{min-height:min(460px,calc(100vh - 24px))}#login-modal.login-easter-egg-locked .login-easter-egg-gate{min-height:400px}.login-easter-eye-trigger{width:144px;height:144px}.login-easter-egg-wish{top:172px}.login-easter-cell{height:56px;border-radius:17px;font-size:24px}.login-easter-achievement{top:22px;right:22px;width:min(326px,calc(100vw - 44px))}}
+@media (prefers-reduced-motion:reduce){.login-easter-eye-trigger,.login-easter-egg-wish,.login-easter-hint{transition-duration:.01ms!important}.login-easter-eye-trigger.tap-feedback,.login-easter-egg-wish.error-shake,.login-easter-unlock-cinematic.is-ready .login-easter-unlock-phrase span{animation-duration:.01ms!important}.login-easter-unlock-cinematic,.login-easter-unlock-phrase,.login-easter-unlock-phrase span,.login-easter-achievement{transition-duration:.01ms!important}}
+/* ===== Login Panel Head ===== */
+.login-panel-head{position:absolute;z-index:4;top:12px;right:12px;display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:0;padding:0}
+.login-panel-head>div{display:none}
+.login-panel-head b{display:block;font-size:13.5px;color:rgba(255,255,255,.92);letter-spacing:.08em}
+.login-panel-head small{display:block;margin-top:4px;font-size:10px;color:rgba(255,255,255,.36)}
+.login-panel-close{width:29px;height:29px;border-radius:50%;border:1px solid rgba(255,255,255,.085);background:rgba(255,255,255,.040);color:rgba(255,255,255,.58);font-size:18px;font-family:inherit;cursor:pointer;transition:background .18s ease,color .18s ease,transform .18s ease}
+.login-panel-close:hover{background:rgba(255,255,255,.095);color:#fff;transform:translateY(-1px)}
+.login-reset-all-btn{min-width:78px;height:29px;padding:0 11px;border:1px solid rgba(255,118,118,.24);border-radius:9px;background:rgba(92,25,31,.28);color:rgba(255,226,226,.78);font:700 11px/1 'Microsoft YaHei',sans-serif;letter-spacing:.05em;cursor:pointer;transition:color .18s ease,background .18s ease,border-color .18s ease,transform .18s ease,opacity .18s ease}
+.login-reset-all-btn:hover:not(:disabled),.login-reset-all-btn:focus-visible{border-color:rgba(255,145,145,.5);background:rgba(128,34,42,.48);color:#fff;transform:translateY(-1px)}
+.login-reset-all-btn:disabled{opacity:.56;cursor:wait}
+/* ===== Workflow Node Base ===== */
+.workflow-node{position:relative}
+.workflow-link-layer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:0}
+.workflow-link-layer .workflow-link{fill:none;stroke:rgba(var(--fc-accent-rgb),.46);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 7px rgba(var(--fc-accent-rgb),.24))}
+.workflow-link-layer .workflow-link.mirror{stroke:rgba(126,211,255,.58)}
+.workflow-link-layer .workflow-link.bridge{stroke:rgba(244,210,138,.68)}
+.workflow-link-layer .workflow-link.temp{stroke:rgba(255,255,255,.76);stroke-dasharray:6 5;filter:drop-shadow(0 0 10px rgba(255,255,255,.28));animation:workflowDash 1s linear infinite}
+.workflow-link-layer .workflow-link.pending{stroke:rgba(244,210,138,.50);stroke-dasharray:5 6;filter:drop-shadow(0 0 7px rgba(244,210,138,.18))}
+.flow-port{position:absolute;top:50%;width:11px;height:11px;border-radius:50%;border:1px solid rgba(var(--fc-accent-rgb),.58);background:rgba(9,11,16,.94);box-shadow:0 0 0 3px rgba(var(--fc-accent-rgb),.07),0 0 11px rgba(var(--fc-accent-rgb),.20),inset 0 0 0 1px rgba(255,255,255,.06);cursor:crosshair;z-index:8;opacity:.62;transform:translateY(-50%);transition:transform .16s ease,box-shadow .16s ease,border-color .16s ease,background .16s ease}
+.flow-port::after{content:"";position:absolute;inset:3px;border-radius:inherit;background:rgba(var(--fc-accent-rgb),.82);box-shadow:0 0 8px rgba(var(--fc-accent-rgb),.35)}
+.flow-port.in{left:-6px}
+.flow-port.out{right:-6px}
+.workflow-node:hover .flow-port,.dragging-line .flow-port,.workflow-node.connected .flow-port,.workflow-node.active .flow-port{opacity:1;border-color:rgba(255,255,255,.88);box-shadow:0 0 0 4px rgba(var(--fc-accent-rgb),.12),0 0 18px rgba(var(--fc-accent-rgb),.38),inset 0 0 0 1px rgba(255,255,255,.10)}
+.workflow-node:hover .flow-port.out,.dragging-line .flow-port.out{transform:translateY(-50%) scale(1.08)}
+@keyframes workflowDash{to{stroke-dashoffset:-22}}
+/* ===== Login Node Graph ===== */
+.login-node-graph{position:relative;display:grid;width:max-content;max-width:100%;grid-template-columns:248px 168px;grid-template-areas:"providers hub";gap:112px;align-items:center;justify-content:center;margin:0 auto;padding:10px 4px 4px;border-radius:14px;border:0;background:transparent;box-shadow:none;overflow:visible;transform:translateY(0);transition:transform .58s cubic-bezier(.18,.86,.24,1),filter .34s ease}
+.login-node-graph::before{content:"";position:absolute;top:9px;bottom:9px;left:calc(50% + 8px);width:1px;border-radius:999px;background:linear-gradient(180deg,transparent,rgba(255,255,255,.16) 18%,rgba(var(--fc-accent-rgb),.30) 50%,rgba(255,255,255,.12) 82%,transparent);box-shadow:0 0 24px rgba(var(--fc-accent-rgb),.18);opacity:.58;pointer-events:none;z-index:0}
+.login-node-graph>*:not(.workflow-link-layer){position:relative;z-index:1}
+.login-node-rail{display:none}
+.login-node-hub,.login-mode-node,.login-node-providers button{position:relative;min-width:0;display:grid;align-items:center;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:rgba(255,255,255,.028);color:rgba(255,255,255,.78);box-shadow:inset 0 1px 0 rgba(255,255,255,.05);overflow:visible}
+.login-node-hub{grid-area:hub;grid-template-columns:37px minmax(0,1fr);grid-template-rows:auto 1fr;gap:9px 10px;min-height:128px;padding:13px;text-align:left;align-content:center;border-color:rgba(255,255,255,.10);background:linear-gradient(145deg,rgba(255,255,255,.045),rgba(255,255,255,.018) 58%,rgba(var(--fc-accent-rgb),.030));box-shadow:0 16px 34px rgba(0,0,0,.18),0 0 22px rgba(var(--fc-accent-rgb),.035),inset 0 1px 0 rgba(255,255,255,.065)}
+.login-node-copy{min-width:0;align-self:center}
+.login-node-orb,.provider-logo{width:31px;height:31px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:950;letter-spacing:.04em;color:#fff;background:rgba(var(--fc-accent-rgb),.14);box-shadow:0 0 14px rgba(var(--fc-accent-rgb),.13),inset 0 0 0 1px rgba(255,255,255,.08)}
+.login-node-hub b,.login-mode-node b,.login-node-providers button b{min-width:0;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:rgba(255,255,255,.92)}
+.login-node-hub small,.login-mode-node small,.login-node-providers button small{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;font-size:9.5px;color:rgba(255,255,255,.42)}
+.login-node-providers.login-platform-tabs{grid-area:providers;display:grid;grid-template-columns:minmax(0,1fr);gap:9px;margin:0;padding:0;border:0;border-radius:0;background:transparent}
+.login-node-providers.login-platform-tabs button{height:auto;min-height:46px;grid-template-columns:18px 35px minmax(0,1fr) auto 56px;grid-template-rows:auto;justify-items:start;align-content:center;gap:0 8px;padding:7px 14px 7px 5px;border-radius:13px;border-color:rgba(255,255,255,.050);background:linear-gradient(90deg,rgba(255,255,255,.042),rgba(255,255,255,.014));cursor:pointer;letter-spacing:0;transition:transform .18s ease,border-color .18s ease,background .18s ease,box-shadow .18s ease}
+.login-node-graph.dragging-line .login-node-providers.login-platform-tabs button,.login-node-graph.sorting-provider .login-node-providers.login-platform-tabs button.sorting{cursor:grabbing}
+.login-provider-sort-handle{position:relative;z-index:2;width:18px;height:32px;align-self:center;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border-radius:9px;cursor:grab;touch-action:none;opacity:.58;background:rgba(255,255,255,.026);box-shadow:inset 0 0 0 1px rgba(255,255,255,.045);transition:opacity .18s ease,background .18s ease,box-shadow .18s ease,transform .18s ease}
+.login-provider-sort-handle i{width:8px;height:1px;border-radius:999px;background:rgba(255,255,255,.56);box-shadow:0 0 6px rgba(255,255,255,.10)}
+.login-provider-sort-handle:hover,.login-node-providers.login-platform-tabs button.sorting .login-provider-sort-handle{opacity:1;background:rgba(255,255,255,.065);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12),0 0 12px rgba(var(--fc-accent-rgb),.13);transform:translateY(-1px)}
+.login-node-graph.sorting-provider .login-node-providers.login-platform-tabs button:not(.sorting){opacity:.72}
+.login-node-providers.login-platform-tabs button .provider-logo{grid-row:auto}
+.login-node-providers.login-platform-tabs button small{display:none}
+.login-node-providers.login-platform-tabs button::after,.login-mode-node::after{content:none}
+.login-node-providers.login-platform-tabs button::before{content:"";position:absolute;left:-1px;top:12px;bottom:12px;width:2px;border-radius:999px;background:transparent;box-shadow:none;transition:background .18s ease,box-shadow .18s ease}
+.login-node-providers.login-platform-tabs button:hover,.login-mode-node:hover{transform:translateY(-1px);border-color:rgba(255,255,255,.12);background:rgba(255,255,255,.050)}
+.login-node-providers.login-platform-tabs button.active,.login-mode-node.active{border-color:rgba(255,255,255,.14);background:linear-gradient(135deg,rgba(255,255,255,.065),rgba(var(--fc-accent-rgb),.035));box-shadow:0 8px 22px rgba(0,0,0,.13),inset 0 1px 0 rgba(255,255,255,.075)}
+.login-node-providers.login-platform-tabs button.active::before,.login-node-providers.login-platform-tabs button.connected::before{background:rgba(var(--fc-accent-rgb),.86);box-shadow:0 0 12px rgba(var(--fc-accent-rgb),.45)}
+.login-node-providers.login-platform-tabs button.connected{border-color:rgba(244,210,138,.30);box-shadow:inset 0 1px 0 rgba(255,255,255,.075),0 0 0 1px rgba(244,210,138,.035)}
+.login-node-providers.login-platform-tabs button.external-on{border-color:rgba(244,210,138,.34);background:linear-gradient(135deg,rgba(244,210,138,.09),rgba(255,255,255,.030));box-shadow:0 8px 24px rgba(0,0,0,.14),0 0 0 1px rgba(244,210,138,.04),inset 0 1px 0 rgba(255,255,255,.075)}
+.login-node-providers.login-platform-tabs button.pending{border-color:rgba(244,210,138,.26);background:linear-gradient(135deg,rgba(244,210,138,.09),rgba(255,255,255,.024))}
+.login-node-providers.login-platform-tabs button.sorting{transform:translateY(-1px) scale(1.01)}
+.login-node-providers.login-platform-tabs button.provider-reorder-moving,.top-account-pill.provider-reorder-moving{pointer-events:none;will-change:transform}
+.provider-logo.has-avatar{overflow:hidden;background:rgba(255,255,255,.070)}
+.provider-logo.has-avatar img{width:100%;height:100%;display:block;object-fit:cover;border-radius:inherit}
+.login-provider-state-badge{grid-column:4;justify-self:end;align-self:center;min-width:34px;padding:2px 7px;border-radius:3px;border:0;background:linear-gradient(135deg,#fff3c2,var(--champagne),#c9963d);color:#201303;font-size:8.5px;font-weight:900;letter-spacing:.04em;text-align:center;text-shadow:none;box-shadow:0 0 10px rgba(244,210,138,.18);pointer-events:none}
+.login-provider-state-badge.svip{background:linear-gradient(135deg,#fff8d8,#f4d28a 46%,#e0a13b 100%);color:#1e1203;box-shadow:0 0 12px rgba(244,210,138,.26)}
+.login-provider-state-badge.normal,.login-provider-state-badge.none{border:1px solid rgba(255,255,255,.42);background:rgba(255,255,255,.055);color:rgba(255,255,255,.76);box-shadow:inset 0 1px 0 rgba(255,255,255,.09),0 0 8px rgba(255,255,255,.04)}
+.login-provider-state-badge.hidden{display:none}
+.login-provider-external-switch{grid-column:5;justify-self:end;align-self:center;position:relative;width:56px;height:22px;border-radius:999px;border:1px solid rgba(255,255,255,.13);background:linear-gradient(135deg,rgba(255,255,255,.055),rgba(255,255,255,.018));box-shadow:inset 0 1px 2px rgba(0,0,0,.34),inset 0 0 0 1px rgba(255,255,255,.030);opacity:.72;cursor:pointer;pointer-events:auto;user-select:none;transition:opacity .18s ease,border-color .20s ease,background .20s ease,box-shadow .20s ease,transform .20s ease}
+.login-provider-external-label{position:absolute;left:18px;right:6px;top:50%;transform:translateY(-50%);color:rgba(255,255,255,.66);font-size:9px;font-weight:850;line-height:1;letter-spacing:0;text-align:center;pointer-events:none;text-shadow:0 1px 5px rgba(0,0,0,.38);transition:left .22s cubic-bezier(.18,.86,.24,1),right .22s cubic-bezier(.18,.86,.24,1),color .20s ease}
+.login-provider-external-switch i{position:absolute;left:4px;top:50%;width:14px;height:14px;border-radius:50%;background:rgba(255,255,255,.54);box-shadow:0 1px 4px rgba(0,0,0,.34);transform:translateY(-50%);transition:left .22s cubic-bezier(.18,.86,.24,1),background .20s ease,box-shadow .20s ease}
+.login-node-providers.login-platform-tabs button.external-on .login-provider-external-switch{opacity:1;border-color:rgba(244,210,138,.46);background:linear-gradient(135deg,rgba(244,210,138,.28),rgba(var(--fc-accent-rgb),.12));box-shadow:inset 0 1px 2px rgba(0,0,0,.32),0 0 16px rgba(244,210,138,.18),inset 0 0 0 1px rgba(255,255,255,.08)}
+.login-node-providers.login-platform-tabs button.external-on .login-provider-external-switch i{left:38px;background:#fff4cf;box-shadow:0 0 10px rgba(244,210,138,.58),0 1px 4px rgba(0,0,0,.32)}
+.login-node-providers.login-platform-tabs button.external-on .login-provider-external-label{left:6px;right:18px;color:rgba(255,244,207,.92)}
+.login-node-providers.login-platform-tabs button:hover .login-provider-external-switch,.login-provider-external-switch:hover,.login-provider-external-switch:focus-visible{opacity:.92;transform:translateY(-1px);outline:none}
+.login-node-graph .flow-port{width:40px;height:40px;border:0;background:transparent;box-shadow:none;cursor:grab;opacity:.86}
+.login-node-graph .workflow-node:hover .flow-port,.login-node-graph.dragging-line .flow-port,.login-node-graph .workflow-node.connected .flow-port,.login-node-graph .workflow-node.active .flow-port{border-color:transparent;background:transparent;box-shadow:none}
+.login-node-graph.dragging-line .flow-port{cursor:grabbing}
+.login-node-graph .flow-port::before{content:"";position:absolute;left:50%;top:50%;width:14px;height:14px;border-radius:50%;border:1px solid rgba(255,255,255,.44);background:rgba(8,10,14,.80);box-shadow:0 0 0 4px rgba(var(--fc-accent-rgb),.060),0 0 14px rgba(var(--fc-accent-rgb),.24),inset 0 0 0 1px rgba(var(--fc-accent-rgb),.26);transform:translate(-50%,-50%);transition:transform .16s ease,box-shadow .16s ease,border-color .16s ease}
+.login-node-graph .flow-port::after{inset:auto;left:50%;top:50%;width:4px;height:4px;transform:translate(-50%,-50%);background:rgba(255,255,255,.82);box-shadow:0 0 10px rgba(255,255,255,.36)}
+.login-node-graph .flow-port.in{left:-24px}
+.login-node-graph .flow-port.out{right:-24px}
+.login-node-graph .workflow-node:hover .flow-port::before,.login-node-graph.dragging-line .flow-port::before,.login-node-graph.drop-ready .login-node-hub .flow-port::before{border-color:rgba(255,255,255,.82);box-shadow:0 0 0 8px rgba(var(--fc-accent-rgb),.075),0 0 22px rgba(var(--fc-accent-rgb),.36),inset 0 0 0 1px rgba(var(--fc-accent-rgb),.44);transform:translate(-50%,-50%) scale(1.06)}
+.login-node-providers.login-platform-tabs button.active::after,.login-node-providers.login-platform-tabs button.connected::after,.login-mode-node.active::after{content:none}
+.login-mode-nodes{grid-column:1 / -1;align-self:start;display:grid;grid-template-columns:1fr;gap:7px;padding-top:6px}
+.login-mode-node{grid-template-columns:25px minmax(0,1fr);gap:7px;min-height:32px;padding:4px 9px 4px 5px;border-radius:10px;font-family:inherit;text-align:left;cursor:pointer}
+.login-mode-node .provider-logo{width:22px;height:22px;border-radius:8px;font-size:9px}
+.login-mode-node small{display:none}
+@media (max-width:720px){.dual-login-modal{width:min(430px,calc(100vw - 28px));min-width:0;padding:14px}.login-node-graph{grid-template-columns:minmax(0,1fr);grid-template-areas:"providers" "hub";width:100%;gap:14px;padding:0}.login-node-graph::before{display:none}.login-node-hub{min-height:104px}}
+.login-mode-node:disabled{opacity:.48;cursor:not-allowed;transform:none}
+/* Cuefield AutoMix 不再作为顶层并列开关，而是收编进「歌曲过渡」面板底部。
+   保留原 id，02 的 updateCuefieldAutoMixUi() 无需改动即可继续同步 on / ready 态。 */
+#quick-menu-automix-toggle span:first-child{display:flex;flex-direction:column;gap:2px}
+#quick-menu-automix-toggle small{font-size:9.5px;color:rgba(255,255,255,.38);letter-spacing:.2px;transition:color .25s}
+#quick-menu-automix-toggle.on small{color:rgba(255,221,150,.78)}
+#quick-menu-automix-toggle.cuefield-automix-ready small{color:rgba(153,241,211,.95);text-shadow:0 0 12px rgba(86,255,189,.42);animation:cuefield-ready-pulse 1.8s ease-in-out infinite}
+@keyframes cuefield-ready-pulse{50%{opacity:.62}}
+/* ===== Fade Controls ===== */
+.volume-main-row{display:flex;align-items:center;gap:6px}
+.fade-control-row{display:grid;grid-template-columns:30px minmax(0,1fr) 38px;align-items:center;gap:8px;min-height:22px;margin-top:5px}
+.fade-control-row label{font-size:10px;color:rgba(255,255,255,.50);white-space:nowrap}
+.fade-control-row input{width:100%;accent-color:var(--fc-accent);cursor:pointer}
+.fade-control-row span{font-size:10px;color:rgba(255,255,255,.48);text-align:right;font-variant-numeric:tabular-nums}
+/* ===== Audio Tuning (10-band EQ / preamp / ReplayGain / balance / anti-click) ===== */
+.audio-tuning-fold > summary,.playback-advanced-fold > summary{display:flex;align-items:center;justify-content:space-between;gap:8px;list-style:none;cursor:pointer;user-select:none;font-size:12.5px;font-weight:700;color:rgba(255,255,255,.92)}
+.audio-tuning-fold > summary::-webkit-details-marker,.playback-advanced-fold > summary::-webkit-details-marker{display:none}
+.audio-tuning-fold > summary::after,.playback-advanced-fold > summary::after{content:'▸';font-size:11px;color:rgba(255,255,255,.42);transition:transform .2s}
+.audio-tuning-fold[open] > summary::after,.playback-advanced-fold[open] > summary::after{transform:rotate(90deg)}
+.audio-tuning-fold > summary small,.playback-advanced-fold > summary small{font-size:9.5px;font-weight:500;color:rgba(255,255,255,.42);white-space:nowrap}
+.audio-tuning-body,.playback-advanced-body{padding-top:10px}
+.audio-tuning-presets{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin:10px 0 6px}
+.audio-tuning-presets button{min-height:24px;padding:0 4px;border:1px solid rgba(255,255,255,.09);border-radius:8px;background:rgba(255,255,255,.035);color:rgba(255,255,255,.62);font-size:10.5px;font-family:inherit;cursor:pointer;transition:background .18s,color .18s,border-color .18s}
+.audio-tuning-presets button:hover{background:rgba(255,255,255,.075)}
+.audio-tuning-presets button.active{border-color:rgba(0,245,212,.42);background:rgba(0,245,212,.14);color:#d6fff8}
+.at-control-row{display:grid;grid-template-columns:32px minmax(0,1fr) 46px;align-items:center;gap:8px;min-height:22px;margin-top:5px}
+.at-control-row label{font-size:10px;color:rgba(255,255,255,.50);white-space:nowrap}
+.at-control-row input{width:100%;accent-color:var(--fc-accent);cursor:pointer}
+.at-control-row span{font-size:10px;color:rgba(255,255,255,.48);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.audio-tuning-hint{margin-top:9px;font-size:9.5px;color:rgba(255,255,255,.34);line-height:1.4}
+/* ===== Playback Advanced (speed / output device / fade+preload timing) ===== */
+.pa-section-title{margin:11px 0 5px;font-size:10px;font-weight:700;letter-spacing:.3px;color:rgba(255,255,255,.58)}
+.playback-speed-presets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin:9px 0 6px}
+.playback-speed-presets button{min-height:24px;padding:0 4px;border:1px solid rgba(255,255,255,.09);border-radius:8px;background:rgba(255,255,255,.035);color:rgba(255,255,255,.62);font-size:10px;font-family:inherit;cursor:pointer;transition:background .18s,color .18s,border-color .18s}
+.playback-speed-presets button:hover{background:rgba(255,255,255,.075)}
+.playback-speed-presets button.active{border-color:rgba(0,245,212,.42);background:rgba(0,245,212,.14);color:#d6fff8}
+#playback-output-device{width:100%;min-height:27px;padding:4px 7px;border:1px solid rgba(255,255,255,.12);border-radius:8px;background:rgba(255,255,255,.05);color:rgba(255,255,255,.82);font-family:inherit;font-size:10.5px;cursor:pointer}
+#playback-output-device option{background:#14161b;color:#e9f3f6}
+#playback-output-device:disabled{opacity:.5;cursor:not-allowed}
+.playback-output-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:7px}
+.playback-output-actions button{min-height:25px;border:1px solid rgba(255,255,255,.10);border-radius:8px;background:rgba(255,255,255,.045);color:rgba(255,255,255,.70);font-family:inherit;font-size:10px;cursor:pointer}
+.playback-output-actions button:hover{background:rgba(255,255,255,.085)}
+.pa-status{margin-top:7px;font-size:9.5px;color:rgba(0,245,212,.72);line-height:1.4;overflow-wrap:anywhere}
+/* ===== Track Transition (歌曲过渡效果矩阵) =====
+   独立金橙主题：四种模式各有一套 SVG 光效 / 卡片图标 / 说明 / 参数，
+   选中哪一个就整组切换。旧版那个被裁切的椭圆弧已删除。 */
+.track-transition-fold > summary{display:flex;align-items:center;justify-content:space-between;gap:8px;list-style:none;cursor:pointer;user-select:none;font-size:12.5px;font-weight:700;color:rgba(255,255,255,.92)}
+.track-transition-fold > summary::-webkit-details-marker{display:none}
+.track-transition-fold > summary::after{content:'▸';font-size:11px;color:rgba(255,255,255,.42);transition:transform .2s}
+.track-transition-fold[open] > summary::after{transform:rotate(90deg)}
+.track-transition-fold > summary small{font-size:9.5px;font-weight:500;color:rgba(255,215,158,.62);white-space:nowrap}
+.track-transition-body{padding-top:10px}
+.tt-scene{position:relative;height:104px;overflow:hidden;border:1px solid rgba(255,205,130,.14);border-radius:12px;background:#000}
+.tt-scene-art{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none;opacity:0;transition:opacity .32s ease}
+.tt-scene-art.active{opacity:1}
+.track-transition-fold.tt-off .tt-scene{opacity:.66}
+.tt-caption-row{display:flex;align-items:center;gap:7px;margin-top:8px}
+.tt-caption-row > span{flex:1;min-width:0;font-size:10px;line-height:1.35;color:rgba(255,240,220,.88);overflow-wrap:anywhere}
+.tt-reset,.tt-preview{flex:none;width:25px;height:25px;border:0;border-radius:50%;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:transform .18s,background .18s,color .18s}
+.tt-reset{background:rgba(255,255,255,.07);color:rgba(255,222,174,.78);border:1px solid rgba(255,205,130,.20)}
+.tt-reset svg{width:14px;height:14px}
+.tt-reset:hover{background:rgba(255,186,94,.20);color:#ffdca6;transform:rotate(30deg)}
+.tt-preview{background:rgba(255,186,94,.92);color:#20180c;font-size:10px;line-height:1}
+.tt-preview:hover{transform:scale(1.08);background:#ffca7a}
+.tt-params{margin-top:9px}
+.tt-param-group.is-hidden{display:none}
+.tt-param-row{display:grid;grid-template-columns:62px minmax(0,1fr) 58px;align-items:center;gap:7px;min-height:23px;margin-top:5px}
+.tt-param-row label{font-size:10px;color:rgba(255,235,205,.68);white-space:nowrap}
+.tt-param-row input{width:100%;accent-color:#f5b45f;cursor:pointer}
+.tt-param-row > span{font-size:10px;color:rgba(255,214,158,.92);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tt-choice-row{display:grid;grid-template-columns:62px minmax(0,1fr);align-items:center;gap:7px;min-height:23px;margin-top:5px}
+.tt-choice-row > span{font-size:10px;color:rgba(255,235,205,.68);white-space:nowrap}
+.tt-choice{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.tt-choice button{min-height:22px;border:1px solid rgba(255,255,255,.09);border-radius:7px;background:rgba(255,255,255,.035);color:rgba(255,255,255,.58);font-family:inherit;font-size:10px;cursor:pointer;transition:background .18s,color .18s,border-color .18s}
+.tt-choice button:hover{background:rgba(255,255,255,.08)}
+.tt-choice button.active{border-color:rgba(255,186,94,.50);background:rgba(255,186,94,.14);color:#ffdca6}
+.tt-param-note{margin-top:5px;font-size:9px;line-height:1.35;color:rgba(255,255,255,.33);overflow-wrap:anywhere}
+.tt-caption{margin-top:6px;font-size:9.5px;color:rgba(255,203,133,.74);font-variant-numeric:tabular-nums}
+.tt-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin:10px 0 7px}
+.tt-card{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:68px;padding:7px 2px 6px;border:1px solid rgba(255,255,255,.09);border-radius:10px;background:rgba(255,255,255,.035);color:rgba(255,255,255,.62);font-family:inherit;cursor:pointer;transition:background .18s,color .18s,border-color .18s,transform .18s}
+.tt-card:hover{background:rgba(255,255,255,.075);transform:translateY(-1px)}
+.tt-card .tt-icon{width:22px;height:22px;opacity:.72;transition:filter .18s,opacity .18s}
+.tt-card .tt-label{font-size:10px;font-weight:700;white-space:nowrap}
+.tt-card small{font-size:8.5px;color:rgba(255,255,255,.38);white-space:nowrap}
+.tt-card.active{border-color:rgba(255,186,94,.68);background:rgba(255,186,94,.13);color:#ffdca6;box-shadow:inset 0 0 16px rgba(255,186,94,.07)}
+.tt-card.active .tt-icon{opacity:1;filter:drop-shadow(0 0 5px rgba(255,186,94,.55))}
+.tt-card.active small{color:rgba(255,220,174,.72)}
+.track-transition-fold.tt-off .tt-card{opacity:.62}
+.track-transition-fold.tt-off .tt-card.active{opacity:1;border-color:rgba(255,186,94,.36);background:rgba(255,186,94,.07);box-shadow:none}
+#track-transition-toggle.on .dot{background:rgba(255,186,94,.95);box-shadow:0 0 9px rgba(255,186,94,.55)}
+.tt-status{margin-top:6px;font-size:9.5px;color:rgba(255,203,133,.78);line-height:1.4}
+.tt-legacy-row{margin:9px 0 2px;padding-top:8px;border-top:1px solid rgba(255,255,255,.07)}
+.tt-legacy-toggle{width:100%}
+/* ===== Cuefield Feedback ===== */
+#cuefield-feedback{position:fixed;z-index:201;left:50%;bottom:112px;width:min(330px,calc(100vw - 34px));padding:13px 14px 12px;border:1px solid rgba(255,240,196,.18);border-radius:14px;background:rgba(18,18,22,.92);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);color:rgba(255,250,238,.92);opacity:0;pointer-events:none;transform:translate(-50%,14px) scale(.98);transition:opacity .24s ease,transform .28s cubic-bezier(.16,1,.3,1)}
+#cuefield-feedback.show{opacity:1;pointer-events:auto;transform:translate(-50%,0) scale(1)}
+.cuefield-feedback-kicker{color:rgba(255,212,128,.72);font-size:9px;font-weight:800;letter-spacing:1.1px}
+.cuefield-feedback-title{margin-top:5px;font-size:13px;font-weight:700}
+.cuefield-feedback-meta{margin-top:4px;overflow:hidden;color:rgba(255,255,255,.55);font-size:10.5px;text-overflow:ellipsis;white-space:nowrap}
+.cuefield-feedback-actions{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:10px}
+.cuefield-feedback-actions button{min-height:29px;border:1px solid rgba(255,255,255,.12);border-radius:9px;background:rgba(255,255,255,.055);color:rgba(255,255,255,.82);font-size:12px;cursor:pointer;transition:background .18s ease,color .18s ease}
+.cuefield-feedback-actions button:hover{background:rgba(255,255,255,.12);color:#fff}
+
+/* ===== Manual control-source switcher ===== */
+.control-title-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap
+}
+
+.control-title-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  max-width: none
+}
+
+.control-title-badges .tag-source {
+  height: 15px;
+  min-width: 0;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 8px;
+  line-height: 15px;
+  letter-spacing: 0
+}
+
+.tag-source.control-source-chip {
+  appearance: none;
+  -webkit-appearance: none;
+  font-family: inherit;
+  cursor: pointer
+}
+
+.control-title-badges .control-source-chip {
+  position: relative;
+  transition: transform .16s, filter .16s, border-color .16s
+}
+
+.control-title-badges .control-source-chip:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.14) saturate(1.12)
+}
+
+.control-title-badges .tag-vip {
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-size: 8px;
+  line-height: 1;
+  letter-spacing: 0
+}
+
+.control-source-switcher {
+  position: fixed;
+  z-index: 22;
+  width: 276px;
+  max-width: calc(100vw - 24px);
+  padding: 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, .08);
+  background: linear-gradient(145deg, rgba(16, 17, 22, .86), rgba(7, 8, 12, .90));
+  color: rgba(255, 255, 255, .86);
+  backdrop-filter: blur(28px) saturate(1.18);
+  -webkit-backdrop-filter: blur(28px) saturate(1.18);
+  box-shadow: 0 20px 58px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(255, 255, 255, .08);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(8px) scale(.985);
+  transition: opacity .18s, transform .18s;
+  overflow: hidden
+}
+
+.control-source-switcher::before {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(145deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .018) 44%, rgba(255, 255, 255, .085));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .10), inset 0 10px 28px rgba(255, 255, 255, .045);
+  opacity: .72
+}
+
+.control-source-switcher>* {
+  position: relative;
+  z-index: 1
+}
+
+.control-source-switcher.show {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0) scale(1)
+}
+
+.control-source-switcher-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 1px 2px 8px;
+  font-size: 12px;
+  font-weight: 850;
+  line-height: 1
+}
+
+.control-source-switcher-head small {
+  min-width: 0;
+  color: rgba(255, 255, 255, .46);
+  font-size: 10px;
+  font-weight: 750;
+  white-space: nowrap
+}
+
+.control-source-options {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px
+}
+
+.control-source-option {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, .07);
+  background: rgba(255, 255, 255, .04);
+  color: rgba(255, 255, 255, .74);
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+  text-align: left;
+  transition: background .18s, color .18s, border-color .18s, transform .18s
+}
+
+.control-source-option:hover {
+  transform: translateY(-1px);
+  color: #fff;
+  background: rgba(255, 255, 255, .08);
+  border-color: rgba(var(--fc-accent-rgb), .26)
+}
+
+.control-source-option.active {
+  color: #fff;
+  border-color: rgba(var(--fc-accent-rgb), .38);
+  background: rgba(var(--fc-accent-rgb), .12)
+}
+
+.control-source-option:focus-visible {
+  border-color: rgba(255, 255, 255, .42);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .10)
+}
+
+.control-source-option.disabled {
+  opacity: .46;
+  cursor: not-allowed;
+  transform: none !important
+}
+
+.control-source-option-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 820
+}
+
+.control-source-option small {
+  color: rgba(255, 255, 255, .42);
+  font-size: 10px;
+  font-weight: 760;
+  white-space: nowrap
+}
+
+.control-source-option .tag-source {
+  width: 27px;
+  justify-content: center;
+  pointer-events: none
+}
+
+/* Home platform recommendation panel */
+.home-platform-recommend {
+  position: fixed;
+  inset: 0;
+  z-index: 9200;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 18px;
+  background: rgba(6, 8, 14, .62);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px)
+}
+.home-platform-recommend.show { display: flex }
+.home-platform-recommend-sheet {
+  width: min(860px, 100%);
+  max-height: min(82vh, 820px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 18px 14px;
+  border-radius: 24px;
+  background: linear-gradient(160deg, rgba(28, 34, 48, .94), rgba(12, 14, 22, .96));
+  border: 1px solid rgba(255, 255, 255, .10);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, .45)
+}
+.home-platform-recommend-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px
+}
+.home-platform-recommend-kicker {
+  font-size: 10px;
+  letter-spacing: .16em;
+  color: rgba(255, 255, 255, .42);
+  margin-bottom: 4px
+}
+.home-platform-recommend-head b {
+  font-size: 20px;
+  font-weight: 820
+}
+.home-platform-recommend-close {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(255, 255, 255, .08);
+  color: #fff;
+  font-size: 20px;
+  cursor: pointer
+}
+.home-platform-recommend-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px
+}
+.home-platform-recommend-tabs button {
+  border: 0;
+  border-radius: 999px;
+  padding: 8px 12px;
+  background: rgba(255, 255, 255, .06);
+  color: rgba(255, 255, 255, .72);
+  font-size: 12px;
+  font-weight: 760;
+  cursor: pointer
+}
+.home-platform-recommend-tabs button.active,
+.home-platform-recommend-tabs button[aria-selected="true"] {
+  background: rgba(255, 255, 255, .16);
+  color: #fff
+}
+.home-platform-recommend-status {
+  font-size: 12px;
+  color: rgba(255, 255, 255, .55)
+}
+.home-platform-recommend-status.is-error { color: #ff8f8f }
+.home-platform-recommend-list {
+  flex: 1;
+  min-height: 180px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-right: 4px;
+  /* 常驻滚动条槽位：卡片是 54px 封面 + 两列网格，滚动条一出现/消失会让整列横向抖一下 */
+  scrollbar-gutter: stable;
+}
+/* 深色细滚动条，语言对齐 #playlist-panel：
+   透明轨道 + 无箭头 + 8px 药丸，平时低调、悬停加深。
+   【坑】Chromium 见到 scrollbar-width/color 会整组忽略 ::-webkit-scrollbar-*，
+   所以标准属性只放进 @supports 兜底给非 Blink 引擎。 */
+@supports not selector(::-webkit-scrollbar) {
+  .home-platform-recommend-list { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .2) transparent }
+}
+.home-platform-recommend-list::-webkit-scrollbar { width: 8px; height: 8px }
+.home-platform-recommend-list::-webkit-scrollbar-track { background: transparent }
+.home-platform-recommend-list::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  background: rgba(255, 255, 255, .16);
+  background-clip: content-box;
+  border-radius: 999px;
+}
+.home-platform-recommend-list:hover::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, .28);
+  background-clip: content-box;
+}
+.home-platform-recommend-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, .42);
+  background-clip: content-box;
+}
+.home-platform-recommend-list::-webkit-scrollbar-button { display: none; width: 0; height: 0 }
+.home-platform-recommend-list::-webkit-scrollbar-corner { background: transparent }
+.home-platform-recommend-list h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 780;
+  color: rgba(255, 255, 255, .78)
+}
+.home-platform-recommend-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px
+}
+.home-platform-recommend-card {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border: 0;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, .05);
+  color: inherit;
+  text-align: left;
+  cursor: pointer
+}
+.home-platform-recommend-cover {
+  width: 54px;
+  height: 54px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .08) center/cover no-repeat
+}
+.home-platform-recommend-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px
+}
+.home-platform-recommend-label {
+  font-size: 10px;
+  color: rgba(255, 255, 255, .42)
+}
+.home-platform-recommend-copy strong {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap
+}
+.home-platform-recommend-copy small {
+  font-size: 11px;
+  color: rgba(255, 255, 255, .48);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap
+}
+.home-platform-recommend-arrow {
+  color: rgba(255, 255, 255, .35);
+  font-size: 18px
+}
+.home-platform-recommend-empty,
+.home-platform-recommend-loading {
+  padding: 28px 12px;
+  text-align: center;
+  color: rgba(255, 255, 255, .45);
+  font-size: 12.5px;
+  line-height: 1.5
+}
+.home-platform-recommend-empty strong {
+  display: block;
+  margin-bottom: 6px;
+  color: rgba(255, 255, 255, .72);
+  font-size: 14px
+}
+.home-platform-recommend-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px
+}
+.home-platform-recommend-actions button {
+  border: 0;
+  border-radius: 999px;
+  padding: 9px 14px;
+  background: rgba(255, 255, 255, .10);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 760;
+  cursor: pointer
+}
+@media (max-width:720px) {
+  .home-platform-recommend-grid { grid-template-columns: 1fr }
+}
+
+
+/* ===== Login board hard override (loaded after account.css) ===== */
+/* ===== 休息提醒（Break Reminder） ===== */
+#break-reminder{position:fixed;inset:0;z-index:9500;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .34s cubic-bezier(.16,1,.3,1),visibility 0s linear .34s}
+#break-reminder.show{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .34s cubic-bezier(.16,1,.3,1),visibility 0s}
+.break-reminder-scrim{position:absolute;inset:0;background:radial-gradient(circle at 50% 40%,rgba(255,255,255,.055),transparent 56%),rgba(5,6,9,.86);backdrop-filter:blur(30px) saturate(1.06);-webkit-backdrop-filter:blur(30px) saturate(1.06)}
+.break-reminder-close{position:absolute;top:22px;right:26px;width:34px;height:34px;display:grid;place-items:center;padding:0;border:1px solid rgba(255,255,255,.14);border-radius:50%;background:rgba(255,255,255,.06);color:rgba(255,255,255,.80);font-family:inherit;font-size:17px;line-height:1;cursor:pointer;transition:background .2s ease,border-color .2s ease,color .2s ease,transform .2s ease}
+.break-reminder-close:hover{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.30);color:#fff;transform:scale(1.05)}
+.break-reminder-body{position:absolute;left:50%;top:50%;width:min(600px,calc(100vw - 56px));text-align:center;color:rgba(255,255,255,.94);opacity:0;transform:translate(-50%,calc(-50% + 16px));transition:opacity .38s ease,transform .48s cubic-bezier(.16,1,.3,1)}
+#break-reminder.show .break-reminder-body{opacity:1;transform:translate(-50%,-50%)}
+.break-reminder-title{font-size:clamp(20px,3.4vw,27px);font-weight:800;letter-spacing:.8px;text-shadow:0 8px 34px rgba(0,0,0,.55)}
+.break-reminder-text{margin:18px auto 0;max-width:492px;font-size:14.5px;line-height:2;color:rgba(255,255,255,.74)}
+.break-reminder-text span{display:block}
+.break-reminder-text span + span{margin-top:2px}
+.break-reminder-hint{margin-top:18px;font-size:11.5px;letter-spacing:.5px;color:rgba(255,255,255,.36)}
+.break-reminder-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin-top:26px}
+.break-reminder-btn{min-height:38px;padding:0 22px;border:1px solid rgba(255,255,255,.14);border-radius:999px;background:rgba(255,255,255,.055);color:rgba(255,255,255,.86);font-family:inherit;font-size:13px;letter-spacing:.3px;cursor:pointer;transition:background .2s ease,border-color .2s ease,color .2s ease,transform .2s ease}
+.break-reminder-btn:hover{background:rgba(255,255,255,.12);color:#fff;transform:translateY(-1px)}
+.break-reminder-btn.primary{background:rgba(0,245,212,.14);border-color:rgba(0,245,212,.34);color:#d9fffa}
+.break-reminder-btn.primary:hover{background:rgba(0,245,212,.22);border-color:rgba(0,245,212,.50)}
+body.break-reminder-active #fx-panel,body.break-reminder-active #playlist-panel{pointer-events:none}
+/* 播放选项菜单里的状态行 + FX 控制台里的小控件 */
+.break-reminder-status{margin-top:7px;font-size:10.5px;line-height:1.5;color:rgba(255,255,255,.42);font-variant-numeric:tabular-nums}
+.break-reminder-status.on{color:rgba(0,245,212,.70)}
+.break-reminder-status.muted{color:rgba(255,255,255,.30)}
+.break-reminder-panel-row{display:flex;align-items:center;gap:8px;margin:8px 0 4px}
+.fx-seg.disabled{opacity:.45;pointer-events:none}
+@media (max-width:720px){.break-reminder-body{width:calc(100vw - 40px)}.break-reminder-text{font-size:13.5px}.break-reminder-close{top:14px;right:14px}}
+
+/* ===== 壁纸模式（完整桌面模式）控制器 =====
+   附着到桌面后窗口没有边框、任务栏里也点不到，右上角留一个常驻把手。
+   平时只露一条很淡的玻璃条（不遮桌面），鼠标靠近 / 键盘聚焦才变实并展开面板。
+   显隐由 body.desktop-wallpaper-mode 控制（只有真挂在桌面上时出现）。 */
+.desktop-mode-control-dock{position:fixed;top:calc(var(--desktop-safe-top,0px) + 14px);right:calc(var(--desktop-safe-right,0px) + 14px);z-index:2147483000;display:none;flex-direction:column;align-items:flex-end;gap:6px;pointer-events:none;font-family:inherit}
+/* 只有在「桌面内可交互」模式下才显示控制器：纯壁纸模式（WorkerW 标准附着）点击会被
+   桌面图标层吃掉，摆一个点不到的浮层只会挡视线。 */
+body.desktop-wallpaper-mode.desktop-wallpaper-interactive .desktop-mode-control-dock{display:flex}
+.desktop-mode-control-handle{pointer-events:auto;display:flex;align-items:center;justify-content:center;width:46px;height:26px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,.16);background:rgba(14,17,22,.42);color:rgba(255,255,255,.72);backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) saturate(1.2);cursor:pointer;transition:opacity .2s,transform .2s,background .2s,color .2s;opacity:.26}
+.desktop-mode-control-handle svg{width:17px;height:17px;flex:0 0 auto}
+.desktop-mode-control-dock:hover .desktop-mode-control-handle,
+.desktop-mode-control-dock:focus-within .desktop-mode-control-handle,
+body.desktop-mode-control-peek .desktop-mode-control-handle{opacity:.94}
+.desktop-mode-control-handle:hover{background:rgba(24,28,35,.66);color:#fff;transform:translateY(1px)}
+.desktop-mode-control-panel{pointer-events:auto;display:none;width:212px;padding:8px;border-radius:14px;border:1px solid rgba(255,255,255,.14);background:rgba(12,15,20,.74);backdrop-filter:blur(20px) saturate(1.3);-webkit-backdrop-filter:blur(20px) saturate(1.3);box-shadow:0 18px 44px rgba(0,0,0,.44)}
+.desktop-mode-control-dock.is-open .desktop-mode-control-panel{display:block}
+.desktop-mode-control-heading{padding:2px 6px 7px;font-size:10px;letter-spacing:1.4px;text-transform:uppercase;color:rgba(0,245,212,.62);font-weight:800}
+.desktop-mode-control-btn{display:flex;flex-direction:column;gap:2px;width:100%;padding:8px 9px;margin-bottom:4px;border-radius:10px;border:1px solid transparent;background:rgba(255,255,255,.045);color:rgba(255,255,255,.86);text-align:left;cursor:pointer;font-family:inherit;transition:background .18s,border-color .18s}
+.desktop-mode-control-btn:hover{background:rgba(255,255,255,.10);border-color:rgba(255,255,255,.10)}
+.desktop-mode-control-btn[aria-checked="true"]{border-color:rgba(0,245,212,.42);background:rgba(0,245,212,.10)}
+.desktop-mode-control-btn:disabled{opacity:.42;cursor:not-allowed}
+.desktop-mode-control-label{font-size:12px;line-height:1.35}
+.desktop-mode-control-state{font-size:10px;line-height:1.4;color:rgba(255,255,255,.44)}
+.desktop-mode-control-exit{margin-bottom:0;border-color:rgba(255,120,120,.26);background:rgba(255,90,90,.10)}
+.desktop-mode-control-exit:hover{background:rgba(255,90,90,.18);border-color:rgba(255,120,120,.42)}
+
+/* 控制台隐藏态：去掉深色玻璃条，保留进度线（2026-11-13 实机定案）
+ * 歌单详情主题在 playlist.css 给 #bottom-bar.visible 加了 !important 的
+ * opacity:.94 + 深色渐变 + blur(16px) brightness(.94)，压过了 playback.css
+ * 的 #bottom-bar.soft-hidden{opacity:0}（无 !important）—— 隐藏后底栏仍以
+ * 0.94 不透明度把深色玻璃留在屏幕上，就是用户说的「隐藏发黑」。
+ *
+ * 但整条 visibility:hidden 是错的：底栏 flex-column 下移 88px 后，屏幕里
+ * 只剩最顶部的 #progress-bar，那根线正是隐藏态下唯一的歌曲进度提示。
+ * 所以这里只清背景/滤镜/阴影并停掉 LiquidGlass 玻璃画布，进度条保持可见。
+ * 放在 shell.css（最后加载）以保证同级 !important 时胜出。 */
+html #bottom-bar.visible.soft-hidden,
+html body.home-controls-locked #bottom-bar.visible,
+#bottom-bar.visible.soft-hidden,
+body.home-controls-locked #bottom-bar.visible.lg-active{
+  opacity:1!important;
+  visibility:visible!important;
+  background:transparent!important;
+  backdrop-filter:none!important;
+  -webkit-backdrop-filter:none!important;
+  box-shadow:none!important;
+  filter:none!important;
+  pointer-events:none!important;
+  transform:translateX(-50%) translateY(88px) scale(.972)!important;
+}
+/* 只停掉玻璃画布，别碰 #progress-bar / #bottom-handle */
+html #bottom-bar.visible.soft-hidden > .lg-glass-shell,
+html body.home-controls-locked #bottom-bar.visible > .lg-glass-shell{
+  display:none!important;
+}
+/* 把手保持原本的单色小横条（playback.css 的 opacity:.14 / 白色 4px），
+   不再叠加第二根进度条——隐藏态的歌曲进度由下方 #progress-bar 承担。 */
+/* 隐藏态下进度线要更清楚（原深色玻璃没了，给轨道一点底） */
+html #bottom-bar.visible.soft-hidden #progress-bar,
+html body.home-controls-locked #bottom-bar.visible #progress-bar{
+  background:rgba(255,255,255,.22)!important;
+  box-shadow:none!important;
+  pointer-events:auto!important;
+}
+
+/* ===== 关于本版本（构建溯源） ===== */
+.about-modal{max-width:min(460px,92vw);padding:28px 30px 24px;text-align:left;background:linear-gradient(180deg,rgba(22,24,28,.97),rgba(10,12,15,.96));border-color:rgba(255,255,255,.09)}
+.about-kicker{font-size:10px;font-weight:780;letter-spacing:.22em;color:rgba(120,220,255,.72);text-transform:uppercase;margin-bottom:8px}
+.about-title{font-size:18px;font-weight:650;color:rgba(255,255,255,.94);margin-bottom:2px}
+.about-version{font-size:13px;color:rgba(120,220,255,.92);letter-spacing:.06em;margin-bottom:18px}
+.about-facts{display:grid;grid-template-columns:112px 1fr;gap:9px 12px;margin:0 0 18px;padding:16px;border-radius:12px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.06)}
+.about-facts dt{font-size:11.5px;color:rgba(255,255,255,.48);margin:0}
+.about-facts dd{font-size:11.5px;color:rgba(255,255,255,.86);margin:0;word-break:break-all;font-variant-numeric:tabular-nums}
+.about-hint{font-size:11.5px;line-height:1.65;color:rgba(255,255,255,.5);margin:0 0 18px}
+.about-actions{display:flex;gap:10px;justify-content:flex-end}
+.about-btn{padding:8px 16px;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05);color:rgba(255,255,255,.82);font-size:12px;font-family:inherit;cursor:pointer;transition:background .18s,border-color .18s}
+.about-btn:hover{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.22)}
+.about-btn-primary{background:rgba(96,200,255,.16);border-color:rgba(96,200,255,.38);color:rgba(190,235,255,.95)}
+.quick-menu-about-btn{display:flex;align-items:center;justify-content:space-between;width:100%;padding:9px 12px;margin-top:2px;border:0;border-radius:10px;background:transparent;color:rgba(255,255,255,.72);font-size:12px;font-family:inherit;cursor:pointer;text-align:left;transition:background .18s,color .18s}
+.quick-menu-about-btn:hover{background:rgba(255,255,255,.06);color:rgba(255,255,255,.95)}
+.quick-menu-about-btn small{font-size:10.5px;color:rgba(255,255,255,.4)}
