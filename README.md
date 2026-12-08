@@ -7,8 +7,6 @@
 ![license](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square)
 ![source](https://img.shields.io/badge/source-local%20only-2ea043?style=flat-square)
 
-![Mineradio Local 首页](./docs/media/home-local.png)
-
 ## 项目状态：无限期暂停更新
 
 > [!IMPORTANT]
@@ -34,10 +32,6 @@
 | **本机歌单** | 新建 / 重命名 / 导出 / 导入，数据只存在本机 |
 | **桌面共生** | 壁纸模式把歌词与粒子投到桌面层，与 Wallpaper Engine 等动态壁纸共存，不替换、不接管壁纸 |
 | **工程与安全** | 200+ 前端模块、三层懒加载、Host 白名单 + token 门禁、崩溃诊断与风暴退避 |
-
-## 界面
-
-![Mineradio Local 歌词舞台](./docs/media/stage-local.png)
 
 ## 音乐来源
 
