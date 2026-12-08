@@ -756,20 +756,20 @@
     return sonnetCubicCoordinate(y1, y2, parameter);
   }
 
-  function sonnetEaseInOut(value) {
+  function sonnetEasingInOut(value) {
     return sonnetResolveCubicBezier(0.65, 0, 0.35, 1, value);
   }
 
-  function sonnetEaseEnter(value) {
+  function sonnetEasingEnter(value) {
     return sonnetResolveCubicBezier(0.22, 1, 0.36, 1, value);
   }
 
   /* 高张力 PV 风格缓动 */
-  function sonnetEaseExpoOut(value) {
+  function sonnetEasingExpoOut(value) {
     return value === 1 ? 1 : 1 - Math.pow(2, -10 * value);
   }
 
-  function sonnetEaseElasticOut(value) {
+  function sonnetEasingElasticOut(value) {
     var p = 0.3;
     return Math.pow(2, -10 * value) * Math.sin((value - p / 4) * (2 * Math.PI) / p) + 1;
   }
@@ -784,7 +784,7 @@
 
   function sonnetResolveSegmentProgress(startTime, endTime, time) {
     /* ExpoOut 产生「打击感」的单字入场。 */
-    return sonnetEaseExpoOut(sonnetClamp01((time - startTime) / Math.max(endTime - startTime, 0.08)));
+    return sonnetEasingExpoOut(sonnetClamp01((time - startTime) / Math.max(endTime - startTime, 0.08)));
   }
 
   function sonnetResolveSegmentDepth(role, randomValue) {
@@ -880,9 +880,9 @@
     var linear = sonnetClamp01(progress);
     if (kind === 'tracking-ribbon' || kind === 'fragment-collage' || kind === 'quiet-tableau' || kind === 'poster-blocks') {
       /* 把匀速漂移混进 inout 曲线，中段永不停滞。 */
-      return linear * 0.55 + sonnetEaseInOut(linear) * 0.45;
+      return linear * 0.55 + sonnetEasingInOut(linear) * 0.45;
     }
-    if (linear < 0.18) return sonnetEaseExpoOut(linear / 0.18) * 0.22;
+    if (linear < 0.18) return sonnetEasingExpoOut(linear / 0.18) * 0.22;
     if (linear < 0.78) return 0.22 + ((linear - 0.18) / 0.6) * 0.56;
     var settle = (linear - 0.78) / 0.22;
     return 0.78 + (1 - (1 - settle) * (1 - settle)) * 0.22;
@@ -904,7 +904,7 @@
       return {
         x: -0.035 + eased * 0.07,
         y: 0.018 - eased * 0.028,
-        scale: 1 + (1 - sonnetEaseExpoOut(Math.min(linear / 0.18, 1))) * 0.22 + eased * 0.08,
+        scale: 1 + (1 - sonnetEasingExpoOut(Math.min(linear / 0.18, 1))) * 0.22 + eased * 0.08,
         rotation: -0.01 + eased * 0.016
       };
     },
@@ -979,7 +979,7 @@
   function sonnetResolveBreathWeight(time, revealDoneTime, rampDuration) {
     var ramp = rampDuration === undefined ? 1.2 : rampDuration;
     if (ramp <= 0) return time >= revealDoneTime ? 1 : 0;
-    return sonnetEaseInOut(sonnetClamp01((time - revealDoneTime) / ramp));
+    return sonnetEasingInOut(sonnetClamp01((time - revealDoneTime) / ramp));
   }
 
   /* 纯时间轴伪随机震颤 */
@@ -2695,7 +2695,7 @@
     };
 
     var ornamentProgress = function (eased, corner) {
-      return sonnetEaseElasticOut(sonnetClamp01((eased - 0.35 - corner * 0.14) / 0.3));
+      return sonnetEasingElasticOut(sonnetClamp01((eased - 0.35 - corner * 0.14) / 0.3));
     };
 
     /* 变体 0：坐在每个角外侧的裁切标记。 */
@@ -2798,7 +2798,7 @@
       var clamped = sonnetClamp01(progress);
       if (clamped === drawnProgress) return;
       drawnProgress = clamped;
-      var eased = sonnetEaseExpoOut(clamped);
+      var eased = sonnetEasingExpoOut(clamped);
       graphics.clear();
       container.alpha = eased <= 0 ? 0 : 1;
       if (eased <= 0) return;
@@ -4000,8 +4000,8 @@
         posterScale: 0.965
       };
     }
-    var lyricExit = sonnetEaseInOut(sonnetClamp01(elapsed / 1.25));
-    var posterEnter = sonnetEaseInOut(sonnetClamp01((elapsed - 0.38) / 1.55));
+    var lyricExit = sonnetEasingInOut(sonnetClamp01(elapsed / 1.25));
+    var posterEnter = sonnetEasingInOut(sonnetClamp01((elapsed - 0.38) / 1.55));
     return {
       active: true,
       lyricAlpha: 1 - lyricExit,
@@ -4332,7 +4332,7 @@
 
   function sonnetResolveTransitionEffectFrame(kind, phase, progress, seed) {
     var linear = sonnetClamp01(progress);
-    var eased = sonnetEaseInOut(linear);
+    var eased = sonnetEasingInOut(linear);
     var amount = phase === 'exit' ? eased : 1 - eased;
 
     if (kind === 'fast-blur') {
@@ -5008,7 +5008,7 @@
           guide.container.alpha = guide.maxAlpha;
           guide.update(guideProgress);
         } else {
-          var eased = sonnetEaseInOut(guideProgress);
+          var eased = sonnetEasingInOut(guideProgress);
           guide.container.alpha = Math.sin(eased * Math.PI) * guide.maxAlpha;
           guide.container.scale.set(0.76 + eased * 0.24);
         }
@@ -5075,7 +5075,7 @@
           ca.position.copyFrom(glyph.display.position);
           ca.rotation = rotation;
           /* 起步是分离的（冲击感），然后轻轻并到一个很淡的基础偏移上。 */
-          var mergeEased = sonnetEaseInOut(glyphProgress);
+          var mergeEased = sonnetEasingInOut(glyphProgress);
           var currentOffset = glyph.caOffset * (1 - mergeEased * 0.8) * mod('caScale'); /* 1.0 -> 0.2 */
 
           glyph.caCyan.position.set(-currentOffset, currentOffset * 0.5);
