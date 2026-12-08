@@ -367,9 +367,9 @@ module.exports = function createHttpServer(deps) {
       const token = String((typeof getApiToken === 'function' ? getApiToken() : '') || '').trim();
       const indexUrl = 'http://localhost:' + PORT + '/index.html' + (token ? '?token=' + encodeURIComponent(token) : '');
       console.log('======================================================');
-      console.log(' 粒子音乐可视化 v2  →  http://localhost:' + PORT);
+      console.log(' Mineradio Local  →  http://localhost:' + PORT);
       console.log(' 浏览器打开  →  ' + indexUrl);
-      console.log(' 登录态: ' + (getUserCookie() ? '已登录(cookie已加载)' : '未登录'));
+      console.log(' 音乐来源: 本地文件（无在线曲库接口）');
       console.log(' DJ native: ' + (nativeDjAvailable ? 'ON (energy+beatmap C++)' : 'OFF (JS fallback)'));
       if (getApiTokenAuto()) console.log(' [Security] token 本次会话自动生成；要固定就用 MINERADIO_API_TOKEN 指定');
       console.log('======================================================');

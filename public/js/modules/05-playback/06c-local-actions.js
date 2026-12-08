@@ -357,7 +357,7 @@ function addCollectTargetToLocalPlaylist(pid) {
   closeCollectModal();
 }
 
-// 兼容层：本地版没有账号体系，保留同名函数让旧界面逻辑安全通过。
+// 兼容层：本地版只播放本地音乐，保留同名函数让旧界面逻辑安全通过。
 function hasAnyPlatformLogin() { return true; }
 function hasPlatformLogin() { return true; }
 function platformMeta(provider) {
@@ -366,12 +366,12 @@ function platformMeta(provider) {
 function platformStatus(provider) { return loginStatus; }
 function loginProviderVipText() { return ''; }
 function renderUserBtn() {}
-function onUserBtnClick() { showToast('本地版没有账号体系'); }
-function showLoginModal() { showToast('本地版没有账号体系'); }
+function onUserBtnClick() { showToast('本地版只播放本地音乐'); }
+function showLoginModal() { showToast('本地版只播放本地音乐'); }
 function closeLoginModal() {}
 function showUserModal() {}
 function closeUserModal() {}
-function openProviderLogin() { showToast('本地版没有账号体系'); }
+function openProviderLogin() { showToast('本地版只播放本地音乐'); }
 function openLoginModal() {}
 function doLogout() {}
 function logoutLoginProvider() { return Promise.resolve({ ok: true }); }

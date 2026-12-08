@@ -668,7 +668,7 @@ function renderMyPodcastCollections(opts) {
   var $pod = document.getElementById('podcast-list');
   if (!$pod) return;
   if (!loginStatus.loggedIn) {
-    $pod.innerHTML = '<div style="text-align:center;padding:14px 0;color:rgba(255,255,255,.28);font-size:11.5px">登录后显示我的播客</div>';
+    $pod.innerHTML = '<div style="text-align:center;padding:14px 0;color:rgba(255,255,255,.28);font-size:11.5px">本版本只播放本地音乐</div>';
     return;
   }
   var items = myPodcastCollections || [];
